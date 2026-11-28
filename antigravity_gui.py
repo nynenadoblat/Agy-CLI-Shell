@@ -562,9 +562,11 @@ def get_daily_usage_stats(model_name="gemini-3.8-flash-high", force_refresh=Fals
 
     weekly_pct = 95.0
     five_hour_pct = 85.0
+    five_hour_disabled = False
     five_hour_status = "85.0% (в норме)"
     reset_countdown = "158ч 35м" if is_gemini else "95ч 23м"
     is_blocked = not is_gemini
+    limiting_bucket = "weekly"
 
     cache_path = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "launcher_quota_cache.json")
     if os.path.isfile(cache_path):
@@ -576,9 +578,18 @@ def get_daily_usage_stats(model_name="gemini-3.8-flash-high", force_refresh=Fals
                     ginfo = cdata[grp_key]
                     weekly_pct = float(ginfo.get("weekly_percent", 0.0))
                     five_hour_pct = float(ginfo.get("five_hour_percent", 0.0))
-                    is_blocked = bool(ginfo.get("is_blocked", False))
-                    reset_countdown = str(ginfo.get("weekly_resets_in", reset_countdown))
-                    if ginfo.get("five_hour_disabled"):
+                    five_hour_disabled = bool(ginfo.get("five_hour_disabled", False))
+                    is_weekly_blocked = weekly_pct <= 0.1
+                    is_5h_blocked = (not five_hour_disabled) and five_hour_pct <= 0.5
+                    is_blocked = bool(ginfo.get("is_blocked", False)) or is_weekly_blocked or is_5h_blocked
+                    block_reason = str(ginfo.get("block_reason", ""))
+                    if block_reason == "5h" or (is_5h_blocked and not is_weekly_blocked) or (not five_hour_disabled and five_hour_pct < weekly_pct):
+                        limiting_bucket = "5h"
+                        reset_countdown = str(ginfo.get("five_hour_resets_in", "") or ginfo.get("weekly_resets_in", reset_countdown))
+                    else:
+                        limiting_bucket = "weekly"
+                        reset_countdown = str(ginfo.get("weekly_resets_in", reset_countdown))
+                    if five_hour_disabled:
                         five_hour_status = "Отключен (достигнут недельный лимит)"
                     elif ginfo.get("five_hour_resets_in"):
                         five_hour_status = f"{five_hour_pct:.1f}% (сброс через {ginfo['five_hour_resets_in']})"
@@ -587,8 +598,22 @@ def get_daily_usage_stats(model_name="gemini-3.8-flash-high", force_refresh=Fals
         except Exception:
             pass
 
-    color = "#F85149" if is_blocked else "#4EC9B0"
-    status_text = "⛔ Лимит исчерпан (API)" if is_blocked else "Все квоты в норме"
+    effective_pct = weekly_pct if five_hour_disabled else min(weekly_pct, five_hour_pct)
+    if is_blocked or effective_pct <= 5.0:
+        color = "#F85149"
+    elif effective_pct <= 25.0:
+        color = "#E2C08D"
+    else:
+        color = "#4EC9B0"
+
+    if is_blocked:
+        status_text = "⛔ 5ч лимит исчерпан (API)" if limiting_bucket == "5h" else "⛔ Лимит исчерпан (API)"
+    elif effective_pct <= 5.0:
+        status_text = "5ч лимит исчерпывается" if limiting_bucket == "5h" else "Лимиты исчерпываются"
+    elif effective_pct <= 25.0:
+        status_text = "Повышенная нагрузка (5ч)" if limiting_bucket == "5h" else "Повышенная нагрузка"
+    else:
+        status_text = "Все квоты в норме"
 
     return {
         "model_name": model_name,
@@ -596,6 +621,8 @@ def get_daily_usage_stats(model_name="gemini-3.8-flash-high", force_refresh=Fals
         "group_name": "GEMINI MODELS" if is_gemini else "CLAUDE AND GPT MODELS",
         "weekly_percent": weekly_pct,
         "five_hour_percent": five_hour_pct,
+        "effective_percent": effective_pct,
+        "limiting_bucket": limiting_bucket,
         "five_hour_status": five_hour_status,
         "reset_countdown": reset_countdown,
         "max_rpd": max_rpd,

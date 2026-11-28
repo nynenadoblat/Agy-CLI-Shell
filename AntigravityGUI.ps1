@@ -6080,7 +6080,20 @@ function Update-QuotaCacheFromJson {
                 } catch {}
             }
 
-            $isBlocked = ($wFrac -le 0.001)
+            $isWeeklyBlocked = ($wFrac -le 0.001)
+            $isFiveHourBlocked = (-not $fhDisabled) -and ($fhFrac -le 0.005)
+            $existingBlock = if ($global:QuotaGroupBlocked.ContainsKey($groupKey)) { $global:QuotaGroupBlocked[$groupKey] } else { $null }
+            $preserveRecent429 = ($existingBlock -and $existingBlock.BlockedUntil -gt $now -and (($wFrac -le 0.02) -or (-not $fhDisabled -and $fhFrac -le 0.05)))
+            $isBlocked = ($isWeeklyBlocked -or $isFiveHourBlocked -or $preserveRecent429)
+            $blockReason = if ($isWeeklyBlocked) {
+                "weekly"
+            } elseif ($isFiveHourBlocked) {
+                "5h"
+            } elseif ($preserveRecent429) {
+                if ($existingBlock.PSObject.Properties['Reason'] -and $existingBlock.Reason) { [string]$existingBlock.Reason } elseif ($wFrac -le 0.02) { "weekly" } else { "5h" }
+            } else {
+                ""
+            }
 
             $res[$groupKey] = [ordered]@{
                 group_name           = [string]$g.name
@@ -6094,14 +6107,25 @@ function Update-QuotaCacheFromJson {
                 five_hour_resets_in  = $fhResetsIn
                 five_hour_reset_time = $fhResetTime
                 is_blocked           = $isBlocked
+                block_reason         = $blockReason
                 description          = [string]$g.description
             }
 
             if ($isBlocked) {
+                if ($blockReason -eq "5h") {
+                    $bUntil = if ($fhResetTime) { try { [DateTime]::Parse($fhResetTime) } catch { $now.AddHours(5) } } elseif ($existingBlock -and $existingBlock.BlockedUntil -gt $now) { $existingBlock.BlockedUntil } else { $now.AddHours(5) }
+                    $bResets = if ($fhResetsIn) { $fhResetsIn } elseif ($existingBlock) { [string]$existingBlock.ResetsIn } else { "" }
+                    $bMsg = "5-часовой лимит для группы '$($g.name)' исчерпан. Сброс через $bResets."
+                } else {
+                    $bUntil = if ($wResetTime) { try { [DateTime]::Parse($wResetTime) } catch { $now.AddHours(24) } } elseif ($existingBlock -and $existingBlock.BlockedUntil -gt $now) { $existingBlock.BlockedUntil } else { $now.AddHours(24) }
+                    $bResets = if ($wResetsIn) { $wResetsIn } elseif ($existingBlock) { [string]$existingBlock.ResetsIn } else { "" }
+                    $bMsg = "Индивидуальный недельный лимит для группы '$($g.name)' исчерпан. Сброс через $bResets."
+                }
                 $global:QuotaGroupBlocked[$groupKey] = [pscustomobject]@{
-                    BlockedUntil = if ($wResetTime) { [DateTime]::Parse($wResetTime) } else { $now.AddHours(24) }
-                    Message      = "Индивидуальный недельный лимит для группы '$($g.name)' исчерпан. Сброс через $wResetsIn."
-                    ResetsIn     = $wResetsIn
+                    BlockedUntil = $bUntil
+                    Message      = $bMsg
+                    ResetsIn     = $bResets
+                    Reason       = $blockReason
                 }
             } else {
                 if ($global:QuotaGroupBlocked.ContainsKey($groupKey)) {
@@ -6311,20 +6335,33 @@ function Load-QuotaCache {
                             }
                         }
                     }
-                    if ($json.claude_gpt.is_blocked) {
-                        $until = if ($json.claude_gpt.weekly_reset_time) { [DateTime]::Parse($json.claude_gpt.weekly_reset_time) } else { $now.AddHours(24) }
-                        $global:QuotaGroupBlocked["claude_gpt"] = [pscustomobject]@{
-                            BlockedUntil = $until
-                            Message      = "Индивидуальный недельный лимит для группы 'Claude and GPT models' исчерпан. Сброс через $($json.claude_gpt.weekly_resets_in)."
-                            ResetsIn     = [string]$json.claude_gpt.weekly_resets_in
-                        }
-                    }
-                    if ($json.gemini.is_blocked) {
-                        $until = if ($json.gemini.weekly_reset_time) { [DateTime]::Parse($json.gemini.weekly_reset_time) } else { $now.AddHours(24) }
-                        $global:QuotaGroupBlocked["gemini"] = [pscustomobject]@{
-                            BlockedUntil = $until
-                            Message      = "Индивидуальный недельный лимит для группы 'Gemini Models' исчерпан. Сброс через $($json.gemini.weekly_resets_in)."
-                            ResetsIn     = [string]$json.gemini.weekly_resets_in
+                    foreach ($grpKey in @('gemini', 'claude_gpt')) {
+                        $grpObj = $json.$grpKey
+                        if ($grpObj) {
+                            $isWBlk = ([double]$grpObj.weekly_fraction -le 0.001)
+                            $is5hBlk = (-not [bool]$grpObj.five_hour_disabled) -and ([double]$grpObj.five_hour_fraction -le 0.005)
+                            $blkReason = if ($isWBlk) { "weekly" } elseif ($is5hBlk) { "5h" } else { "" }
+                            if ($blkReason -eq "5h") {
+                                $until = if ($grpObj.five_hour_reset_time) { try { [DateTime]::Parse($grpObj.five_hour_reset_time) } catch { $now.AddHours(5) } } else { $now.AddHours(5) }
+                                if ($until -gt $now) {
+                                    $global:QuotaGroupBlocked[$grpKey] = [pscustomobject]@{
+                                        BlockedUntil = $until
+                                        Message      = "5-часовой лимит для группы '$($grpObj.group_name)' исчерпан. Сброс через $($grpObj.five_hour_resets_in)."
+                                        ResetsIn     = [string]$grpObj.five_hour_resets_in
+                                        Reason       = "5h"
+                                    }
+                                }
+                            } elseif ($isWBlk -or $grpObj.is_blocked) {
+                                $until = if ($grpObj.weekly_reset_time) { try { [DateTime]::Parse($grpObj.weekly_reset_time) } catch { $now.AddHours(24) } } else { $now.AddHours(24) }
+                                if ($until -gt $now) {
+                                    $global:QuotaGroupBlocked[$grpKey] = [pscustomobject]@{
+                                        BlockedUntil = $until
+                                        Message      = "Индивидуальный недельный лимит для группы '$($grpObj.group_name)' исчерпан. Сброс через $($grpObj.weekly_resets_in)."
+                                        ResetsIn     = [string]$grpObj.weekly_resets_in
+                                        Reason       = "weekly"
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -6348,6 +6385,36 @@ function Test-ModelQuotaLive {
         return $global:QuotaGroupBlocked[$grp]
     }
     return $null
+}
+
+function Get-QuotaThresholdPalette {
+    param(
+        [double]$Percent,
+        [bool]$IsBlocked = $false,
+        [string]$HealthyColor = '#4EC9B0'
+    )
+    if ($IsBlocked -or $Percent -le 5.0) {
+        return [pscustomobject]@{
+            Color       = '#F85149'
+            BadgeBg     = '#381E20'
+            BadgeBorder = '#6E282D'
+            CardBg      = '#261C1D'
+        }
+    }
+    if ($Percent -le 25.0) {
+        return [pscustomobject]@{
+            Color       = '#E2C08D'
+            BadgeBg     = '#332B1C'
+            BadgeBorder = '#5C4927'
+            CardBg      = '#262218'
+        }
+    }
+    return [pscustomobject]@{
+        Color       = $HealthyColor
+        BadgeBg     = '#1B2F2B'
+        BadgeBorder = '#244B3F'
+        CardBg      = '#1C2622'
+    }
 }
 
 function Get-DailyUsageStats {
@@ -6380,8 +6447,14 @@ function Get-DailyUsageStats {
     $live = $global:LiveQuotaCache
 
     $grpData = if ($live -and $live.$grp) { $live.$grp } else { $null }
+    $activeBlock = if ($global:QuotaGroupBlocked.ContainsKey($grp) -and $global:QuotaGroupBlocked[$grp] -and $global:QuotaGroupBlocked[$grp].BlockedUntil -gt $now) {
+        $global:QuotaGroupBlocked[$grp]
+    } else {
+        $null
+    }
 
     $isApiBlocked = $false
+    $blockReason = ""
     $weeklyPct = 95.0
     $weeklyResetsIn = ""
     $weeklyResetTime = ""
@@ -6396,7 +6469,6 @@ function Get-DailyUsageStats {
         $fiveHourPct = [double]$grpData.five_hour_percent
         $fiveHourResetsIn = [string]$grpData.five_hour_resets_in
         $fiveHourDisabled = [bool]$grpData.five_hour_disabled
-        $isApiBlocked = [bool]$grpData.is_blocked
 
         if ($weeklyResetTime) {
             try {
@@ -6416,20 +6488,64 @@ function Get-DailyUsageStats {
                 }
             } catch {}
         }
-    } else {
-        if ($grp -eq "claude_gpt" -and $global:QuotaGroupBlocked.ContainsKey("claude_gpt")) {
-            $isApiBlocked = $true
+
+        $isWeeklyBlocked = ($weeklyPct -le 0.1)
+        $isFiveHourBlocked = (-not $fiveHourDisabled) -and ($fiveHourPct -le 0.5)
+        $hasRecentBlock = ($null -ne $activeBlock) -and (($weeklyPct -le 2.0) -or (-not $fiveHourDisabled -and $fiveHourPct -le 5.0))
+        $isApiBlocked = ([bool]$grpData.is_blocked) -or $isWeeklyBlocked -or $isFiveHourBlocked -or $hasRecentBlock
+        if ($isWeeklyBlocked) {
+            $blockReason = "weekly"
+        } elseif ($isFiveHourBlocked) {
+            $blockReason = "5h"
+        } elseif ($hasRecentBlock) {
+            $blockReason = if ($activeBlock.PSObject.Properties['Reason'] -and $activeBlock.Reason) { [string]$activeBlock.Reason } elseif ($weeklyPct -le 2.0) { "weekly" } else { "5h" }
+        } elseif ($grpData.PSObject.Properties['block_reason'] -and $grpData.block_reason) {
+            $blockReason = [string]$grpData.block_reason
+        }
+    } elseif ($activeBlock) {
+        $isApiBlocked = $true
+        $blockReason = if ($activeBlock.PSObject.Properties['Reason'] -and $activeBlock.Reason) { [string]$activeBlock.Reason } else { "weekly" }
+        if ($blockReason -eq "5h") {
+            $fiveHourPct = 0.0
+            $fiveHourResetsIn = [string]$activeBlock.ResetsIn
+        } else {
             $weeklyPct = 0.0
             $fiveHourDisabled = $true
-            $weeklyResetsIn = [string]$global:QuotaGroupBlocked["claude_gpt"].ResetsIn
+            $weeklyResetsIn = [string]$activeBlock.ResetsIn
         }
     }
 
-    # Цветовое кодирование статуса
-    $color       = if ($isApiBlocked -or $weeklyPct -le 5.0) { "#F85149" } elseif ($weeklyPct -le 25.0) { "#E2C08D" } else { "#4EC9B0" }
-    $badgeBg     = if ($isApiBlocked -or $weeklyPct -le 5.0) { "#381E20" } elseif ($weeklyPct -le 25.0) { "#332B1C" } else { "#1B2F2B" }
-    $badgeBorder = if ($isApiBlocked -or $weeklyPct -le 5.0) { "#6E282D" } elseif ($weeklyPct -le 25.0) { "#5C4927" } else { "#244B3F" }
-    $overallStatus = if ($isApiBlocked) { "⛔ Лимит исчерпан (API)" } elseif ($weeklyPct -le 5.0) { "Лимиты исчерпываются" } elseif ($weeklyPct -le 25.0) { "Повышенная нагрузка" } else { "Все квоты в норме" }
+    # Эффективный остаток квоты определяется минимальным (узким) активным окном: недельным или 5-часовым
+    $effectivePct = if ($fiveHourDisabled) { $weeklyPct } else { [math]::Min($weeklyPct, $fiveHourPct) }
+    $limitingBucket = if ($blockReason -eq "5h") {
+        "5h"
+    } elseif ($blockReason -eq "weekly") {
+        "weekly"
+    } elseif (-not $fiveHourDisabled -and $fiveHourPct -lt $weeklyPct) {
+        "5h"
+    } else {
+        "weekly"
+    }
+    $limitingResetsIn = if ($limitingBucket -eq "5h") {
+        if ($fiveHourResetsIn) { $fiveHourResetsIn } elseif ($activeBlock) { [string]$activeBlock.ResetsIn } else { $weeklyResetsIn }
+    } else {
+        if ($weeklyResetsIn) { $weeklyResetsIn } elseif ($activeBlock) { [string]$activeBlock.ResetsIn } else { "" }
+    }
+
+    # Цветовое кодирование статуса по самому узкому активному пулу
+    $palette = Get-QuotaThresholdPalette -Percent $effectivePct -IsBlocked:$isApiBlocked
+    $color       = $palette.Color
+    $badgeBg     = $palette.BadgeBg
+    $badgeBorder = $palette.BadgeBorder
+    $overallStatus = if ($isApiBlocked) {
+        if ($limitingBucket -eq "5h") { "⛔ 5ч лимит исчерпан (API)" } else { "⛔ Лимит исчерпан (API)" }
+    } elseif ($effectivePct -le 5.0) {
+        if ($limitingBucket -eq "5h") { "5ч лимит исчерпывается" } else { "Лимиты исчерпываются" }
+    } elseif ($effectivePct -le 25.0) {
+        if ($limitingBucket -eq "5h") { "Повышенная нагрузка (5ч)" } else { "Повышенная нагрузка" }
+    } else {
+        "Все квоты в норме"
+    }
 
     $grpDisplayName = if ($grp -eq "claude_gpt") { "CLAUDE AND GPT MODELS" } else { "GEMINI MODELS" }
     $fiveHourText = if ($fiveHourDisabled) {
@@ -6437,7 +6553,7 @@ function Get-DailyUsageStats {
     } else {
         if ($fiveHourResetsIn) { "{0:N2}% (сброс через {1})" -f $fiveHourPct, $fiveHourResetsIn } else { "{0:N2}% доступно" -f $fiveHourPct }
     }
-    $resetCountdownVal = if ($weeklyResetsIn) { $weeklyResetsIn } else { "недельный пул активен" }
+    $resetCountdownVal = if ($limitingResetsIn) { $limitingResetsIn } else { "недельный пул активен" }
 
     # Подсчет локальных сессионных токенов из транскриптов
     $brainDir = "$env:USERPROFILE\.gemini\antigravity-cli\brain"
@@ -6504,6 +6620,15 @@ function Get-DailyUsageStats {
     $remRpd = [math]::Max(0, ($quota.MaxRpd - $totalReqs))
     $freePct = if ($quota.MaxRpd -gt 0) { [math]::Round(($remRpd / [double]$quota.MaxRpd) * 100.0, 1) } else { 0.0 }
 
+    $weeklyTooltipStatus = if ($weeklyPct -le 0.1) {
+        '0.00% (Исчерпан)'
+    } elseif ($weeklyPct -le 25.0) {
+        "$weeklyPct% (низкий остаток)"
+    } else {
+        "$weeklyPct% (в норме)"
+    }
+    $resetLabel = if ($limitingBucket -eq "5h") { "Сброс 5ч пула" } else { "Сброс недели" }
+
     return [pscustomobject]@{
         ModelName              = $modelName
         DisplayName            = $quota.DisplayName
@@ -6514,6 +6639,11 @@ function Get-DailyUsageStats {
         FiveHourStatus         = $fiveHourText
         FiveHourDisabled       = $fiveHourDisabled
         WeeklyResetsIn         = $weeklyResetsIn
+        FiveHourResetsIn       = $fiveHourResetsIn
+        EffectivePercent       = $effectivePct
+        LimitingBucket         = $limitingBucket
+        LimitingResetsIn       = $limitingResetsIn
+        BlockReason            = $blockReason
         ResetCountdown         = $resetCountdownVal
         MaxRpd                 = $quota.MaxRpd
         MaxRpm                 = $quota.MaxRpm
@@ -6535,7 +6665,7 @@ function Get-DailyUsageStats {
         IsApiBlocked           = $isApiBlocked
         LiveGemini             = $(if ($live) { $live.gemini } else { $null })
         LiveClaudeGpt          = $(if ($live) { $live.claude_gpt } else { $null })
-        ToolTipText            = "⚡ Квоты Google AI Pro ($($quota.DisplayName)):`n• Группа: $grpDisplayName`n• Недельный лимит: $(if ($isApiBlocked) { '0.00% (Исчерпан)' } else { "$weeklyPct% (в норме)" })`n• 5-часовой лимит: $fiveHourText`n• Сброс недели: через $resetCountdownVal`n• [F5] — принудительное обновление лимитов`n• Автообновление: каждые 5 мин`nНажмите для открытия подробного дашборда квот."
+        ToolTipText            = "⚡ Квоты Google AI Pro ($($quota.DisplayName)):`n• Группа: $grpDisplayName`n• Статус: $overallStatus`n• Недельный лимит: $weeklyTooltipStatus`n• 5-часовой лимит: $fiveHourText`n• ${resetLabel}: через $resetCountdownVal`n• [F5] — принудительное обновление лимитов`n• Автообновление: каждые 5 мин`nНажмите для открытия подробного дашборда квот."
     }
 }
 
@@ -6552,37 +6682,43 @@ function Update-LimitsDisplay {
     if (-not $modelName) { $modelName = "gemini-3.8-flash-high" }
 
     $stats = Get-DailyUsageStats -modelName $modelName -ForceRefresh:$ForceRefresh
+    $effPct = if ($null -ne $stats.EffectivePercent) { [double]$stats.EffectivePercent } else { [double]$stats.WeeklyPercent }
 
-    # 1. Полоса прогресса недельного остатка квоты
+    # 1. Полоса прогресса эффективного остатка квоты (min из недельного и 5ч пула)
     if ($prgLimits) {
-        $prgLimits.Value = $stats.WeeklyPercent
+        $prgLimits.Value = $effPct
         $prgLimits.Foreground = (Get-CachedBrush $stats.Color metal)
     }
 
-    # 2. Текст времени сброса лимита (округление до дней и часов, без минут)
+    # 2. Текст времени сброса ограничивающего пула
     if ($txtLimitsSummary) {
-        $cleanResetsIn = if ($stats.WeeklyResetsIn) {
-            $cleaned = ($stats.WeeklyResetsIn -replace '\s*\d+м', '').Trim()
-            if (-not $cleaned -and $stats.WeeklyResetsIn) { $stats.WeeklyResetsIn } else { $cleaned }
-        } else { "" }
-
-        $txtLimitsSummary.Text = if ($stats.IsApiBlocked) {
-            if ($cleanResetsIn) { "Сброс: $cleanResetsIn" } else { "Лимит исчерпан" }
-        } elseif ($cleanResetsIn) {
-            "Сброс: $cleanResetsIn"
+        if ($stats.LimitingBucket -eq "5h") {
+            $fhClean = [string]$stats.LimitingResetsIn
+            $txtLimitsSummary.Text = if ($fhClean) { "5ч сброс: $fhClean" } elseif ($stats.IsApiBlocked) { "5ч лимит исчерпан" } else { "5ч пул" }
         } else {
-            "Недельный пул"
+            $cleanResetsIn = if ($stats.WeeklyResetsIn) {
+                $cleaned = ($stats.WeeklyResetsIn -replace '\s*\d+м', '').Trim()
+                if (-not $cleaned -and $stats.WeeklyResetsIn) { $stats.WeeklyResetsIn } else { $cleaned }
+            } else { "" }
+
+            $txtLimitsSummary.Text = if ($stats.IsApiBlocked) {
+                if ($cleanResetsIn) { "Сброс: $cleanResetsIn" } else { "Лимит исчерпан" }
+            } elseif ($cleanResetsIn) {
+                "Сброс: $cleanResetsIn"
+            } else {
+                "Недельный пул"
+            }
         }
     }
 
-    # 3. Бейдж процента доступности
+    # 3. Бейдж процента доступности ограничивающего пула
     if ($txtLimitsPercent) {
-        $pctVal = if ($stats.IsApiBlocked) {
+        $pctVal = if ($stats.IsApiBlocked -and $effPct -le 0.05) {
             "0%"
-        } elseif ($stats.WeeklyPercent -lt 10.0 -and $stats.WeeklyPercent -gt 0.0) {
-            "{0:N1}%" -f $stats.WeeklyPercent
+        } elseif ($effPct -lt 10.0 -and $effPct -gt 0.0) {
+            "{0:N1}%" -f $effPct
         } else {
-            "$([math]::Round($stats.WeeklyPercent))%"
+            "$([math]::Round($effPct))%"
         }
         $txtLimitsPercent.Text = $pctVal
         $txtLimitsPercent.Foreground = (Get-CachedBrush $stats.Color metal)
@@ -6602,6 +6738,7 @@ function Update-LimitsDisplay {
     if ($activeTab -and -not $activeTab.SyncState.IsRunning) {
         if ($stats.IsApiBlocked) {
             if ($btnSend) { $btnSend.IsEnabled = $false }
+            if ($txtPromptInput) { $txtPromptInput.IsEnabled = $false }
             if ($txtStatus) { $txtStatus.Text = "⛔ Лимит API исчерпан (сброс через $($stats.ResetCountdown))" }
             if ($statusDot) { $statusDot.Fill = (Get-CachedBrush "#F85149" metal) }
         } else {
@@ -6677,13 +6814,75 @@ function Append-ResponseTime($Seconds, $Document) {
     Append-ChatFormatted -Text "⏱️ Время ответа: $realTimeStr`r`n" -Color "#888888" -Document $Document
 }
 
+function Format-Quota5hText($pool) {
+    if (-not $pool) { return "Нет данных" }
+    if ($pool.five_hour_disabled) { return "Отключен (достигнут недельный лимит)" }
+    $pct = [double]$pool.five_hour_percent
+    $resets = [string]$pool.five_hour_resets_in
+    if ($pct -le 0.5) {
+        if ($resets) { return "$pct% (⛔ Исчерпан • Сброс через $resets)" }
+        return "$pct% (⛔ Исчерпан)"
+    }
+    if ($resets) { return "$pct% • Сброс через $resets" }
+    return "$pct%"
+}
+
 function Format-Claude5hText($cld) {
-    # Текст строки 5-часового лимита Claude/GPT из ответа agy usage
-    if (-not $cld) { return "Нет данных" }
-    if ($cld.five_hour_disabled) { return "Отключен (достигнут недельный лимит)" }
-    $t = "$([double]$cld.five_hour_percent)%"
-    if ($cld.five_hour_resets_in) { $t += " • Сброс через $($cld.five_hour_resets_in)" }
-    return $t
+    return (Format-Quota5hText $cld)
+}
+
+function Format-QuotaWeeklyText($pool) {
+    if (-not $pool) { return "Нет данных" }
+    $pct = [double]$pool.weekly_percent
+    $resets = [string]$pool.weekly_resets_in
+    if ($pct -le 0.1) {
+        if ($resets) { return "0.00% (⛔ Исчерпан • Сброс через $resets)" }
+        return "0.00% (⛔ Исчерпан)"
+    }
+    if ($resets) { return "$pct% • Сброс через $resets" }
+    return "$pct%"
+}
+
+function Get-PoolDisplayState {
+    param(
+        $PoolData,
+        [double]$DefaultWeeklyPct = 100.0,
+        [string]$DefaultWeeklyResets = "",
+        [double]$Default5hPct = 100.0,
+        [string]$Default5hResets = "",
+        [string]$HealthyWeeklyColor = '#4EC9B0',
+        [string]$Healthy5hColor = '#4EC9B0'
+    )
+    $wPct = if ($PoolData) { [double]$PoolData.weekly_percent } else { $DefaultWeeklyPct }
+    $wResets = if ($PoolData -and $PoolData.weekly_resets_in) { [string]$PoolData.weekly_resets_in } else { $DefaultWeeklyResets }
+    $fhDisabled = if ($PoolData) { [bool]$PoolData.five_hour_disabled } else { $false }
+    $fhPct = if ($PoolData) { if ($fhDisabled) { 0.0 } else { [double]$PoolData.five_hour_percent } } else { $Default5hPct }
+    $fhResets = if ($PoolData -and $PoolData.five_hour_resets_in) { [string]$PoolData.five_hour_resets_in } else { $Default5hResets }
+
+    $wBlocked = ($wPct -le 0.1)
+    $fhBlocked = (-not $fhDisabled) -and ($fhPct -le 0.5)
+    $isPoolBlocked = if ($PoolData) { ([bool]$PoolData.is_blocked) -or $wBlocked -or $fhBlocked } else { $wBlocked -or $fhBlocked }
+    $effPct = if ($fhDisabled) { $wPct } else { [math]::Min($wPct, $fhPct) }
+
+    $wPalette = Get-QuotaThresholdPalette -Percent $wPct -IsBlocked:$wBlocked -HealthyColor $HealthyWeeklyColor
+    $fhPalette = Get-QuotaThresholdPalette -Percent $fhPct -IsBlocked:($fhDisabled -or $fhBlocked) -HealthyColor $Healthy5hColor
+    $poolPalette = Get-QuotaThresholdPalette -Percent $effPct -IsBlocked:$isPoolBlocked -HealthyColor $HealthyWeeklyColor
+
+    $wText = if ($PoolData) { Format-QuotaWeeklyText $PoolData } elseif ($wBlocked) { "0.00% (⛔ Исчерпан • Сброс через $wResets)" } else { "$wPct% • Сброс через $wResets" }
+    $fhText = if ($PoolData) { Format-Quota5hText $PoolData } else { "$fhPct% • Сброс через $fhResets" }
+
+    return [pscustomobject]@{
+        WeeklyPct    = $wPct
+        WeeklyText   = $wText
+        WeeklyColor  = $wPalette.Color
+        FiveHourPct  = $fhPct
+        FiveHourText = $fhText
+        FiveHourColor= $fhPalette.Color
+        PoolColor    = $poolPalette.Color
+        PoolCardBg   = $poolPalette.CardBg
+        PoolBadgeBg  = $poolPalette.BadgeBg
+        PoolBorder   = $poolPalette.BadgeBorder
+    }
 }
 
 function Format-PoolModelsSubtitle {
@@ -6711,19 +6910,19 @@ function Show-UsageLimitsDialog {
         $gem = $stats.LiveGemini
         $cld = $stats.LiveClaudeGpt
 
-        $gemWeeklyPct = if ($gem) { [double]$gem.weekly_percent } else { 94.88 }
-        $gemWeeklyResets = if ($gem -and $gem.weekly_resets_in) { $gem.weekly_resets_in } else { "6д 14ч 42м" }
-        $gem5hPct = if ($gem) { [double]$gem.five_hour_percent } else { 84.63 }
-        $gem5hResets = if ($gem -and $gem.five_hour_resets_in) { $gem.five_hour_resets_in } else { "3ч 41м" }
-
-        $cldWeeklyPct = if ($cld) { [double]$cld.weekly_percent } else { 0.0 }
-        $cldWeeklyResets = if ($cld -and $cld.weekly_resets_in) { $cld.weekly_resets_in } else { "3д 23ч 31м" }
-        $cldBlocked = if ($cld) { [bool]$cld.is_blocked } else { $true }
-        $cld5hPct = if ($cld -and -not $cld.five_hour_disabled) { [double]$cld.five_hour_percent } else { 0.0 }
-        $cld5hText = Format-Claude5hText $cld
-        $cld5hColor = if ($cld5hPct -le 0.001) { '#F85149' } else { '#4EC9B0' }
+        $gemView = Get-PoolDisplayState -PoolData $gem -DefaultWeeklyPct 94.88 -DefaultWeeklyResets "6д 14ч" -Default5hPct 84.63 -Default5hResets "3ч 41м" -HealthyWeeklyColor '#4EC9B0' -Healthy5hColor '#58A6FF'
+        $cldView = Get-PoolDisplayState -PoolData $cld -DefaultWeeklyPct 100.0 -DefaultWeeklyResets "6д 23ч" -Default5hPct 100.0 -Default5hResets "4ч 59м" -HealthyWeeklyColor '#E2C08D' -Healthy5hColor '#4EC9B0'
 
         $isGeminiActive = ($stats.GroupKey -eq "gemini")
+        $gemCardBg = if ($isGeminiActive) { $gemView.PoolCardBg } else { '#161920' }
+        $gemCardBorder = if ($isGeminiActive) { $gemView.PoolColor } else { '#222834' }
+        $cldCardBg = if (-not $isGeminiActive) { $cldView.PoolCardBg } else { '#161920' }
+        $cldCardBorder = if (-not $isGeminiActive) { $cldView.PoolColor } else { '#222834' }
+        $resetSubText = if ($stats.LimitingBucket -eq "5h" -and $stats.WeeklyResetsIn) {
+            "по 5-часовому таймеру API (недельный: $($stats.WeeklyResetsIn))"
+        } else {
+            "по таймеру API Google Antigravity"
+        }
         $gemPoolModelsText = [System.Security.SecurityElement]::Escape((Format-PoolModelsSubtitle $gem "Gemini 4 Hydrogen, Gemini 3.8 Flash"))
         $cldPoolModelsText = [System.Security.SecurityElement]::Escape((Format-PoolModelsSubtitle $cld "Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B"))
 
@@ -6789,78 +6988,78 @@ function Show-UsageLimitsDialog {
         </Border>
 
         <!-- Пул 1: GEMINI MODELS -->
-        <Border Grid.Row="2" Background="$(if ($isGeminiActive) { '#1C2622' } else { '#161920' })"
-                BorderBrush="$(if ($isGeminiActive) { '#4EC9B0' } else { '#222834' })" BorderThickness="1.5" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+        <Border x:Name="BorderGeminiPool" Grid.Row="2" Background="$gemCardBg"
+                BorderBrush="$gemCardBorder" BorderThickness="1.5" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
             <StackPanel>
                 <DockPanel Margin="0,0,0,8">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="🤖 GEMINI MODELS" FontSize="13" FontWeight="Bold" Foreground="#4EC9B0"/>
                         <TextBlock x:Name="TxtGeminiPoolModels" Text="$gemPoolModelsText" FontSize="11" Foreground="#8B949E" Margin="6,2,0,0"/>
                     </StackPanel>
-                    <Border Visibility="$(if ($isGeminiActive) { 'Visible' } else { 'Collapsed' })"
-                            Background="#1B382F" BorderBrush="#2E6B58" BorderThickness="1" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right">
-                        <TextBlock Text="АКТИВНАЯ МОДЕЛЬ" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
+                    <Border x:Name="BadgeGeminiActive" Visibility="$(if ($isGeminiActive) { 'Visible' } else { 'Collapsed' })"
+                            Background="$($gemView.PoolBadgeBg)" BorderBrush="$($gemView.PoolBorder)" BorderThickness="1" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right">
+                        <TextBlock x:Name="TxtGeminiActive" Text="АКТИВНАЯ МОДЕЛЬ" FontSize="10" FontWeight="Bold" Foreground="$($gemView.PoolColor)"/>
                     </Border>
                 </DockPanel>
 
                 <!-- Недельный лимит Gemini -->
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="📅 Weekly Limit Remaining:" FontSize="12" Foreground="#E2C08D"/>
-                    <TextBlock x:Name="TxtGeminiWeekly" Text="$gemWeeklyPct% • Сброс через $gemWeeklyResets" FontSize="12" FontWeight="Bold" Foreground="#4EC9B0" HorizontalAlignment="Right"/>
+                    <TextBlock x:Name="TxtGeminiWeekly" Text="$([System.Security.SecurityElement]::Escape($gemView.WeeklyText))" FontSize="12" FontWeight="Bold" Foreground="$($gemView.WeeklyColor)" HorizontalAlignment="Right"/>
                 </DockPanel>
                 <ProgressBar x:Name="PrgGeminiWeekly" Template="{StaticResource DlgLimitsProgressBarTemplate}"
-                             Height="10" Minimum="0" Maximum="100" Value="$gemWeeklyPct"
+                             Height="10" Minimum="0" Maximum="100" Value="$($gemView.WeeklyPct)"
                              Background="#101216" BorderBrush="#262A34" BorderThickness="1"
-                             Foreground="#4EC9B0" Margin="0,0,0,8"/>
+                             Foreground="$($gemView.WeeklyColor)" Margin="0,0,0,8"/>
 
                 <!-- 5-часовой лимит Gemini -->
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="⏱️ Five Hour Limit Remaining:" FontSize="12" Foreground="#58A6FF"/>
-                    <TextBlock x:Name="TxtGemini5h" Text="$gem5hPct% • Сброс через $gem5hResets" FontSize="12" FontWeight="Bold" Foreground="#4EC9B0" HorizontalAlignment="Right"/>
+                    <TextBlock x:Name="TxtGemini5h" Text="$([System.Security.SecurityElement]::Escape($gemView.FiveHourText))" FontSize="12" FontWeight="Bold" Foreground="$($gemView.FiveHourColor)" HorizontalAlignment="Right"/>
                 </DockPanel>
                 <ProgressBar x:Name="PrgGemini5h" Template="{StaticResource DlgLimitsProgressBarTemplate}"
-                             Height="10" Minimum="0" Maximum="100" Value="$gem5hPct"
+                             Height="10" Minimum="0" Maximum="100" Value="$($gemView.FiveHourPct)"
                              Background="#101216" BorderBrush="#262A34" BorderThickness="1"
-                             Foreground="#58A6FF"/>
+                             Foreground="$($gemView.FiveHourColor)"/>
             </StackPanel>
         </Border>
 
         <!-- Пул 2: CLAUDE AND GPT MODELS -->
-        <Border Grid.Row="3" Background="$(if (-not $isGeminiActive) { '#261C1D' } else { '#161920' })"
-                BorderBrush="$(if (-not $isGeminiActive) { '#F85149' } else { '#222834' })" BorderThickness="1.5" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+        <Border x:Name="BorderClaudePool" Grid.Row="3" Background="$cldCardBg"
+                BorderBrush="$cldCardBorder" BorderThickness="1.5" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
             <StackPanel>
                 <DockPanel Margin="0,0,0,8">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="🧠 CLAUDE AND GPT MODELS" FontSize="13" FontWeight="Bold" Foreground="#E2C08D"/>
                         <TextBlock x:Name="TxtClaudePoolModels" Text="$cldPoolModelsText" FontSize="11" Foreground="#8B949E" Margin="6,2,0,0"/>
                     </StackPanel>
-                    <Border Visibility="$(if (-not $isGeminiActive) { 'Visible' } else { 'Collapsed' })"
-                            Background="#3E1E22" BorderBrush="#7A2830" BorderThickness="1" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right">
-                        <TextBlock Text="АКТИВНАЯ МОДЕЛЬ" FontSize="10" FontWeight="Bold" Foreground="#F85149"/>
+                    <Border x:Name="BadgeClaudeActive" Visibility="$(if (-not $isGeminiActive) { 'Visible' } else { 'Collapsed' })"
+                            Background="$($cldView.PoolBadgeBg)" BorderBrush="$($cldView.PoolBorder)" BorderThickness="1" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right">
+                        <TextBlock x:Name="TxtClaudeActive" Text="АКТИВНАЯ МОДЕЛЬ" FontSize="10" FontWeight="Bold" Foreground="$($cldView.PoolColor)"/>
                     </Border>
                 </DockPanel>
 
                 <!-- Недельный лимит Claude/GPT -->
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="📅 Weekly Limit Remaining:" FontSize="12" Foreground="#E2C08D"/>
-                    <TextBlock x:Name="TxtClaudeWeekly" Text="$(if ($cldBlocked) { '0.00% (⛔ Исчерпан • Сброс через ' + $cldWeeklyResets + ')' } else { ([string]$cldWeeklyPct) + '% • Сброс через ' + $cldWeeklyResets })"
-                               FontSize="12" FontWeight="Bold" Foreground="$(if ($cldBlocked) { '#F85149' } else { '#E2C08D' })" HorizontalAlignment="Right"/>
+                    <TextBlock x:Name="TxtClaudeWeekly" Text="$([System.Security.SecurityElement]::Escape($cldView.WeeklyText))"
+                               FontSize="12" FontWeight="Bold" Foreground="$($cldView.WeeklyColor)" HorizontalAlignment="Right"/>
                 </DockPanel>
                 <ProgressBar x:Name="PrgClaudeWeekly" Template="{StaticResource DlgLimitsProgressBarTemplate}"
-                             Height="10" Minimum="0" Maximum="100" Value="$cldWeeklyPct"
+                             Height="10" Minimum="0" Maximum="100" Value="$($cldView.WeeklyPct)"
                              Background="#101216" BorderBrush="#262A34" BorderThickness="1"
-                             Foreground="$(if ($cldBlocked) { '#F85149' } else { '#E2C08D' })" Margin="0,0,0,8"/>
+                             Foreground="$($cldView.WeeklyColor)" Margin="0,0,0,8"/>
 
                 <!-- 5-часовой лимит Claude/GPT -->
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="⏱️ Five Hour Limit Remaining:" FontSize="12" Foreground="#8B949E"/>
-                    <TextBlock x:Name="TxtClaude5h" Text="$cld5hText"
-                               FontSize="12" FontWeight="Bold" Foreground="$cld5hColor" HorizontalAlignment="Right"/>
+                    <TextBlock x:Name="TxtClaude5h" Text="$([System.Security.SecurityElement]::Escape($cldView.FiveHourText))"
+                               FontSize="12" FontWeight="Bold" Foreground="$($cldView.FiveHourColor)" HorizontalAlignment="Right"/>
                 </DockPanel>
                 <ProgressBar x:Name="PrgClaude5h" Template="{StaticResource DlgLimitsProgressBarTemplate}"
-                             Height="10" Minimum="0" Maximum="100" Value="$cld5hPct"
+                             Height="10" Minimum="0" Maximum="100" Value="$($cldView.FiveHourPct)"
                              Background="#101216" BorderBrush="#262A34" BorderThickness="1"
-                             Foreground="$cld5hColor"/>
+                             Foreground="$($cldView.FiveHourColor)"/>
             </StackPanel>
         </Border>
 
@@ -6879,7 +7078,7 @@ function Show-UsageLimitsDialog {
                         <TextBlock Text="Сброс активного пула" FontSize="11.5" FontWeight="SemiBold" Foreground="#E2C08D"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtResetCountdown" Text="Через $($stats.ResetCountdown)" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF"/>
-                    <TextBlock Text="по таймеру API Google Antigravity" FontSize="10" Foreground="#8B949E" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="TxtResetSubtitle" Text="$([System.Security.SecurityElement]::Escape($resetSubText))" FontSize="10" Foreground="#8B949E" Margin="0,2,0,0"/>
                 </StackPanel>
             </Border>
 
@@ -6898,7 +7097,7 @@ function Show-UsageLimitsDialog {
         <!-- Скрытые элементы для обратной совместимости с тестами verify_launcher.ps1 -->
         <StackPanel Grid.Row="5" Visibility="Collapsed">
             <TextBlock x:Name="TxtRpdValues" Text="$($stats.RequestsToday) / $($stats.MaxRpd)"/>
-            <ProgressBar x:Name="PrgRpd" Value="$($stats.WeeklyPercent)"/>
+            <ProgressBar x:Name="PrgRpd" Value="$($stats.EffectivePercent)"/>
             <TextBlock x:Name="TxtRpdRemaining" Text="Свободно: $($stats.RpdRemaining)"/>
         </StackPanel>
 
@@ -6977,48 +7176,100 @@ function Show-UsageLimitsDialog {
                 $bOverall.BorderBrush = (Get-CachedBrush $updated.BadgeBorder)
             }
 
+            $uIsGemActive = ($updated.GroupKey -eq "gemini")
+
             # Обновление пула Gemini
             if ($updated.LiveGemini) {
+                $uGem = Get-PoolDisplayState -PoolData $updated.LiveGemini -HealthyWeeklyColor '#4EC9B0' -Healthy5hColor '#58A6FF'
+                $bGemPool = $diag.FindName("BorderGeminiPool")
+                if ($bGemPool -and $uIsGemActive) {
+                    $bGemPool.Background = (Get-CachedBrush $uGem.PoolCardBg)
+                    $bGemPool.BorderBrush = (Get-CachedBrush $uGem.PoolColor)
+                }
+                $badgeGem = $diag.FindName("BadgeGeminiActive")
+                if ($badgeGem) {
+                    $badgeGem.Background = (Get-CachedBrush $uGem.PoolBadgeBg)
+                    $badgeGem.BorderBrush = (Get-CachedBrush $uGem.PoolBorder)
+                }
+                $tGemAct = $diag.FindName("TxtGeminiActive")
+                if ($tGemAct) { $tGemAct.Foreground = (Get-CachedBrush $uGem.PoolColor) }
+
                 $tGemPool = $diag.FindName("TxtGeminiPoolModels")
                 if ($tGemPool) { $tGemPool.Text = Format-PoolModelsSubtitle $updated.LiveGemini "Gemini 4 Hydrogen, Gemini 3.8 Flash" }
                 $tGemW = $diag.FindName("TxtGeminiWeekly")
-                if ($tGemW) { $tGemW.Text = "$($updated.LiveGemini.weekly_percent)% • Сброс через $($updated.LiveGemini.weekly_resets_in)" }
+                if ($tGemW) {
+                    $tGemW.Text = $uGem.WeeklyText
+                    $tGemW.Foreground = (Get-CachedBrush $uGem.WeeklyColor)
+                }
                 $pGemW = $diag.FindName("PrgGeminiWeekly")
-                if ($pGemW) { $pGemW.Value = $updated.LiveGemini.weekly_percent }
+                if ($pGemW) {
+                    $pGemW.Value = $uGem.WeeklyPct
+                    $pGemW.Foreground = (Get-CachedBrush $uGem.WeeklyColor)
+                }
 
                 $tGem5 = $diag.FindName("TxtGemini5h")
-                if ($tGem5) { $tGem5.Text = "$($updated.LiveGemini.five_hour_percent)% • Сброс через $($updated.LiveGemini.five_hour_resets_in)" }
+                if ($tGem5) {
+                    $tGem5.Text = $uGem.FiveHourText
+                    $tGem5.Foreground = (Get-CachedBrush $uGem.FiveHourColor)
+                }
                 $pGem5 = $diag.FindName("PrgGemini5h")
-                if ($pGem5) { $pGem5.Value = $updated.LiveGemini.five_hour_percent }
+                if ($pGem5) {
+                    $pGem5.Value = $uGem.FiveHourPct
+                    $pGem5.Foreground = (Get-CachedBrush $uGem.FiveHourColor)
+                }
             }
 
             # Обновление пула Claude/GPT
             if ($updated.LiveClaudeGpt) {
+                $uCld = Get-PoolDisplayState -PoolData $updated.LiveClaudeGpt -HealthyWeeklyColor '#E2C08D' -Healthy5hColor '#4EC9B0'
+                $bCldPool = $diag.FindName("BorderClaudePool")
+                if ($bCldPool -and -not $uIsGemActive) {
+                    $bCldPool.Background = (Get-CachedBrush $uCld.PoolCardBg)
+                    $bCldPool.BorderBrush = (Get-CachedBrush $uCld.PoolColor)
+                }
+                $badgeCld = $diag.FindName("BadgeClaudeActive")
+                if ($badgeCld) {
+                    $badgeCld.Background = (Get-CachedBrush $uCld.PoolBadgeBg)
+                    $badgeCld.BorderBrush = (Get-CachedBrush $uCld.PoolBorder)
+                }
+                $tCldAct = $diag.FindName("TxtClaudeActive")
+                if ($tCldAct) { $tCldAct.Foreground = (Get-CachedBrush $uCld.PoolColor) }
+
                 $tCldPool = $diag.FindName("TxtClaudePoolModels")
                 if ($tCldPool) { $tCldPool.Text = Format-PoolModelsSubtitle $updated.LiveClaudeGpt "Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B" }
                 $tCldW = $diag.FindName("TxtClaudeWeekly")
                 if ($tCldW) {
-                    $tCldW.Text = if ($updated.LiveClaudeGpt.is_blocked) {
-                        "0.00% (⛔ Исчерпан • Сброс через $($updated.LiveClaudeGpt.weekly_resets_in))"
-                    } else {
-                        "$($updated.LiveClaudeGpt.weekly_percent)% • Сброс через $($updated.LiveClaudeGpt.weekly_resets_in)"
-                    }
+                    $tCldW.Text = $uCld.WeeklyText
+                    $tCldW.Foreground = (Get-CachedBrush $uCld.WeeklyColor)
                 }
                 $pCldW = $diag.FindName("PrgClaudeWeekly")
-                if ($pCldW) { $pCldW.Value = $updated.LiveClaudeGpt.weekly_percent }
+                if ($pCldW) {
+                    $pCldW.Value = $uCld.WeeklyPct
+                    $pCldW.Foreground = (Get-CachedBrush $uCld.WeeklyColor)
+                }
 
-                $u5Pct = if ($updated.LiveClaudeGpt.five_hour_disabled) { 0.0 } else { [double]$updated.LiveClaudeGpt.five_hour_percent }
-                $u5Brush = Get-CachedBrush $(if ($u5Pct -le 0.001) { '#F85149' } else { '#4EC9B0' })
                 $tCld5 = $diag.FindName("TxtClaude5h")
-                $tCld5.Text = Format-Claude5hText $updated.LiveClaudeGpt
-                $tCld5.Foreground = $u5Brush
+                if ($tCld5) {
+                    $tCld5.Text = $uCld.FiveHourText
+                    $tCld5.Foreground = (Get-CachedBrush $uCld.FiveHourColor)
+                }
                 $pCld5 = $diag.FindName("PrgClaude5h")
-                $pCld5.Value = $u5Pct
-                $pCld5.Foreground = $u5Brush
+                if ($pCld5) {
+                    $pCld5.Value = $uCld.FiveHourPct
+                    $pCld5.Foreground = (Get-CachedBrush $uCld.FiveHourColor)
+                }
             }
 
             $tCountdown = $diag.FindName("TxtResetCountdown")
             if ($tCountdown) { $tCountdown.Text = "Через $($updated.ResetCountdown)" }
+            $tCountdownSub = $diag.FindName("TxtResetSubtitle")
+            if ($tCountdownSub) {
+                $tCountdownSub.Text = if ($updated.LimitingBucket -eq "5h" -and $updated.WeeklyResetsIn) {
+                    "по 5-часовому таймеру API (недельный: $($updated.WeeklyResetsIn))"
+                } else {
+                    "по таймеру API Google Antigravity"
+                }
+            }
 
             Update-LimitsDisplay -modelName $activeModel
             $dlgOverlay = $diag.FindName("DlgLoadingOverlay")
@@ -7057,12 +7308,12 @@ function Show-UsageLimitsDialog {
 Статус: $($cur.OverallStatus)
 
 [GEMINI MODELS]
-• Weekly Limit: $(if ($cur.LiveGemini) { "$($cur.LiveGemini.weekly_percent)% (Сброс через $($cur.LiveGemini.weekly_resets_in))" } else { "В норме" })
-• 5-Hour Limit: $(if ($cur.LiveGemini) { "$($cur.LiveGemini.five_hour_percent)% (Сброс через $($cur.LiveGemini.five_hour_resets_in))" } else { "Активен" })
+• Weekly Limit: $(Format-QuotaWeeklyText $cur.LiveGemini)
+• 5-Hour Limit: $(Format-Quota5hText $cur.LiveGemini)
 
 [CLAUDE AND GPT MODELS]
-• Weekly Limit: $(if ($cur.LiveClaudeGpt -and $cur.LiveClaudeGpt.is_blocked) { "0.00% (⛔ Исчерпан, сброс через $($cur.LiveClaudeGpt.weekly_resets_in))" } else { "В норме" })
-• 5-Hour Limit: $(Format-Claude5hText $cur.LiveClaudeGpt)
+• Weekly Limit: $(Format-QuotaWeeklyText $cur.LiveClaudeGpt)
+• 5-Hour Limit: $(Format-Quota5hText $cur.LiveClaudeGpt)
 "@
                 try {
                     [System.Windows.Clipboard]::SetText($report)
@@ -9847,6 +10098,7 @@ $uiTimer.Add_Tick({
                         $tGrp = Get-ModelQuotaGroup -modelName $t.Model
                         $blockUntil = $nowForBlock.AddDays(7)
                         $resetsInStr = "7д"
+                        $blockReason = "weekly"
                         if ($errMsg -match '(?:Resets|Refreshes) in\s+((?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?)') {
                             $d = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
                             $h = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
@@ -9854,20 +10106,36 @@ $uiTimer.Add_Tick({
                             $s = if ($Matches[5]) { [int]$Matches[5] } else { 0 }
                             $resetsInStr = if ($d -gt 0) { "{0}д {1}ч" -f $d, $h } else { "{0}ч {1}м" -f $h, $m }
                             $blockUntil = $nowForBlock.AddDays($d).AddHours($h).AddMinutes($m).AddSeconds($s)
+                            if ($d -eq 0 -and $h -le 5) {
+                                $blockReason = "5h"
+                            }
                         }
 
+                        $blockMsg = if ($blockReason -eq "5h") {
+                            "5-часовой лимит для группы '$tGrp' исчерпан. Сброс через $resetsInStr."
+                        } else {
+                            "Индивидуальный недельный лимит для группы '$tGrp' исчерпан. Сброс через $resetsInStr."
+                        }
                         $blockObj = [pscustomobject]@{
                             BlockedUntil = $blockUntil
-                            Message      = "Индивидуальный недельный лимит для группы '$tGrp' исчерпан. Сброс через $resetsInStr."
+                            Message      = $blockMsg
                             ResetsIn     = $resetsInStr
+                            Reason       = $blockReason
                         }
                         $global:QuotaGroupBlocked[$tGrp] = $blockObj
-                        $global:QuotaBlockedUntil = $blockUntil
                         $global:QuotaBlockedMessage = $blockObj.Message
+                        if ($global:LiveQuotaCache -and $global:LiveQuotaCache.$tGrp) {
+                            try {
+                                $global:LiveQuotaCache.$tGrp.is_blocked = $true
+                                if ($global:LiveQuotaCache.$tGrp.PSObject.Properties['block_reason']) {
+                                    $global:LiveQuotaCache.$tGrp.block_reason = $blockReason
+                                }
+                            } catch {}
+                        }
                         Save-QuotaCache
 
                         $global:DailyUsageCache = $null
-                        Update-LimitsDisplay
+                        Update-LimitsDisplay -ForceRefresh
                         $t.StatusText = "⛔ Лимит API исчерпан"
                         $t.StatusColor = "#F85149"
                         if ($t.HeaderDot) {

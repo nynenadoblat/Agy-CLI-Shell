@@ -2302,6 +2302,124 @@ try {
 }
 Write-Host "[OK] Рендеринг картинок в чате, резолв путей, кнопка прикрепления и безопасное сохранение разметки валидны." -ForegroundColor Green
 
+# 32. Проверка обработки исчерпания 5-часовой квоты (при высоком недельном остатке)
+$origQuotaCachePath = $script:QuotaCacheFilePath
+$origLiveQuotaCache = $global:LiveQuotaCache
+$origLiveQuotaCacheTime = $global:LiveQuotaCacheTime
+$origQuotaBlocked = @{}
+foreach ($k in $global:QuotaGroupBlocked.Keys) { $origQuotaBlocked[$k] = $global:QuotaGroupBlocked[$k] }
+$origQBtnSend = if ($btnSend) { $btnSend.IsEnabled } else { $true }
+$origQTxtInput = if ($txtPromptInput) { $txtPromptInput.IsEnabled } else { $true }
+$origQTxtStatus = if ($txtStatus) { $txtStatus.Text } else { "" }
+$tempQuotaCachePath = Join-Path $launcherDir "scratch\test_quota_cache_5h.json"
+try {
+    $script:QuotaCacheFilePath = $tempQuotaCachePath
+    $global:QuotaGroupBlocked.Clear()
+    $sampleUsage5h = @{
+        command = @{
+            name = "usage"
+            data = @{
+                groups = @(
+                    @{
+                        name = "Gemini Models"
+                        description = "Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash"
+                        buckets = @(
+                            @{ window = "weekly"; remaining_fraction = 0.714; reset_time = ([DateTime]::UtcNow.AddDays(5).AddHours(20).ToString("o")) },
+                            @{ window = "5h"; remaining_fraction = 0.0037; reset_time = ([DateTime]::UtcNow.AddHours(2).AddMinutes(8).ToString("o")) }
+                        )
+                    },
+                    @{
+                        name = "Claude and GPT models"
+                        description = "Models within this group: Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B"
+                        buckets = @(
+                            @{ window = "weekly"; remaining_fraction = 1.0; reset_time = ([DateTime]::UtcNow.AddDays(6).AddHours(23).ToString("o")) },
+                            @{ window = "5h"; remaining_fraction = 1.0; reset_time = ([DateTime]::UtcNow.AddHours(4).AddMinutes(59).ToString("o")) }
+                        )
+                    }
+                )
+            }
+        }
+    } | ConvertTo-Json -Depth 8
+
+    $parsed5h = Update-QuotaCacheFromJson -RawJson $sampleUsage5h
+    if (-not $parsed5h -or -not $parsed5h.gemini -or -not $parsed5h.gemini.is_blocked -or $parsed5h.gemini.block_reason -ne "5h") {
+        Write-Error "Update-QuotaCacheFromJson должен блокировать группу при 5h=0.37% даже если weekly=71.4%!"
+        exit 1
+    }
+    if ($parsed5h.claude_gpt.is_blocked) {
+        Write-Error "Квота claude_gpt (100%) не должна помечаться заблокированной при исчерпании 5h квоты gemini!"
+        exit 1
+    }
+
+    $gem5hStats = Get-DailyUsageStats -modelName "gemini-4-hydrogen-xhigh"
+    if (-not $gem5hStats.IsApiBlocked -or $gem5hStats.LimitingBucket -ne "5h" -or $gem5hStats.Color -ne "#F85149" -or $gem5hStats.OverallStatus -eq "Все квоты в норме") {
+        Write-Error "Get-DailyUsageStats некорректно оценил исчерпанный 5ч лимит: IsApiBlocked=$($gem5hStats.IsApiBlocked), LimitingBucket=$($gem5hStats.LimitingBucket), Color=$($gem5hStats.Color), Status=$($gem5hStats.OverallStatus)"
+        exit 1
+    }
+    if ([math]::Abs([double]$gem5hStats.EffectivePercent - 0.37) -gt 0.02) {
+        Write-Error "EffectivePercent должен быть ~0.37%, получено: $($gem5hStats.EffectivePercent)"
+        exit 1
+    }
+
+    Update-LimitsDisplay -modelName "gemini-4-hydrogen-xhigh"
+    if (-not ($txtLimitsSummary.Text -like "5ч сброс:*") -or $txtLimitsPercent.Text -notmatch '^0[.,]4%$') {
+        Write-Error "Update-LimitsDisplay должен показывать 5ч сброс и ~0.4%, получено: summary='$($txtLimitsSummary.Text)', pct='$($txtLimitsPercent.Text)'"
+        exit 1
+    }
+    if ($btnSend.IsEnabled -or $txtPromptInput.IsEnabled) {
+        Write-Error "При исчерпанной 5ч квоте поля ввода и отправки должны быть заблокированы для этой группы!"
+        exit 1
+    }
+
+    $cldOkStats = Get-DailyUsageStats -modelName "claude-sonnet-4-6"
+    if ($cldOkStats.IsApiBlocked -or $cldOkStats.OverallStatus -ne "Все квоты в норме") {
+        Write-Error "При исчерпании 5ч лимита Gemini группа Claude (100%) должна оставаться доступной! Status=$($cldOkStats.OverallStatus)"
+        exit 1
+    }
+
+    $origTabM = $global:ActiveTab.Model
+    $origCmbM = $cmbModel.SelectedItem
+    try {
+        Set-ComboSelectedModel -ModelId "gemini-4-hydrogen-xhigh"
+        $diag5h = Show-UsageLimitsDialog -Headless
+        if (-not $diag5h) {
+            Write-Error "Show-UsageLimitsDialog -Headless вернул `$null при 5ч блокировке!"
+            exit 1
+        }
+        $dlgOverall = $diag5h.FindName("TxtOverallStatus")
+        $dlgGem5h = $diag5h.FindName("TxtGemini5h")
+        $dlgResetSub = $diag5h.FindName("TxtResetSubtitle")
+        if (-not $dlgOverall -or $dlgOverall.Text -eq "Все квоты в норме") {
+            Write-Error "Диалог Show-UsageLimitsDialog не должен показывать 'Все квоты в норме' при 5h=0.37%!"
+            exit 1
+        }
+        if (-not $dlgGem5h -or $dlgGem5h.Text -notmatch 'Исчерпан') {
+            Write-Error "TxtGemini5h должен отмечать исчерпание при 0.37%, получено: '$($dlgGem5h.Text)'"
+            exit 1
+        }
+        if (-not $dlgResetSub -or $dlgResetSub.Text -notmatch '5-часовому') {
+            Write-Error "TxtResetSubtitle должен указывать на 5-часовой таймер при 5ч-блокировке, получено: '$($dlgResetSub.Text)'"
+            exit 1
+        }
+        $diag5h.Close()
+    } finally {
+        if ($origCmbM) { Set-ComboSelectedModel -ModelId ([string]$origCmbM) }
+        $global:ActiveTab.Model = $origTabM
+    }
+} finally {
+    $script:QuotaCacheFilePath = $origQuotaCachePath
+    $global:LiveQuotaCache = $origLiveQuotaCache
+    $global:LiveQuotaCacheTime = $origLiveQuotaCacheTime
+    $global:QuotaGroupBlocked.Clear()
+    foreach ($k in $origQuotaBlocked.Keys) { $global:QuotaGroupBlocked[$k] = $origQuotaBlocked[$k] }
+    if (Test-Path $tempQuotaCachePath) { Remove-Item $tempQuotaCachePath -Force -ErrorAction SilentlyContinue }
+    if ($btnSend) { $btnSend.IsEnabled = $origQBtnSend }
+    if ($txtPromptInput) { $txtPromptInput.IsEnabled = $origQTxtInput }
+    if ($txtStatus) { $txtStatus.Text = $origQTxtStatus }
+    Update-LimitsDisplay
+}
+Write-Host "[OK] Обработка исчерпания 5-часового лимита (при живом недельном пуле) и независимость групп валидны." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {
