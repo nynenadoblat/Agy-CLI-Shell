@@ -1775,6 +1775,14 @@ if (-not $prgLimitsWeekly -or -not $txtLimitsWeeklySummary -or -not $borderLimit
     Write-Error "В AntigravityGUI.ps1 не найдены элементы недельного пула (PrgLimitsWeekly / TxtLimitsWeeklySummary / BorderLimitsWeeklyBadge / TxtLimitsWeeklyPercent)!"
     exit 1
 }
+if (-not $gridStatusBar -or -not $pnlStatusTelemetry -or -not $pnlStatusControls -or -not (Get-Command Update-StatusBarLayout -ErrorAction SilentlyContinue)) {
+    Write-Error "В AntigravityGUI.ps1 отсутствуют элементы адаптивного статус-бара (GridStatusBar / PnlStatusTelemetry / PnlStatusControls / Update-StatusBarLayout)!"
+    exit 1
+}
+if ($txtLimitsSummary.FontSize -lt 13.5 -or $txtLimitsPercent.FontSize -lt 13.5 -or $txtLimitsWeeklySummary.FontSize -lt 13.5 -or $txtLimitsWeeklyPercent.FontSize -lt 13.5) {
+    Write-Error "Шрифт виджета лимитов слишком мелкий (< 13.5pt): 5h='$($txtLimitsSummary.FontSize)/$($txtLimitsPercent.FontSize)', 7d='$($txtLimitsWeeklySummary.FontSize)/$($txtLimitsWeeklyPercent.FontSize)'"
+    exit 1
+}
 
 # Проверка функции Get-DailyUsageStats
 $limitsStats = Get-DailyUsageStats -modelName "gemini-3.8-flash-high" -ForceRefresh

@@ -498,46 +498,43 @@ if (-not (Test-Path $defaultAgyPath)) {
         </Grid>
 
         <!-- СТАТУС БАР -->
-        <Border x:Name="BorderStatusBar" Grid.Row="4" Background="#141414" BorderBrush="#252526" BorderThickness="1" CornerRadius="4" Padding="6,4">
-            <Grid>
+        <Border x:Name="BorderStatusBar" Grid.Row="4" Background="#141414" BorderBrush="#252526" BorderThickness="1" CornerRadius="4" Padding="8,5">
+            <Grid x:Name="GridStatusBar">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="6"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="6"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="6"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="4"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Ellipse x:Name="StatusDot" Grid.Column="0" Width="10" Height="10" Fill="#4CAF50" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                <TextBlock x:Name="TxtStatus" Grid.Column="1" Text="Готов к работе" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,0,5,0" VerticalAlignment="Center" Foreground="#AAAAAA"/>
+                <Ellipse x:Name="StatusDot" Grid.Row="0" Grid.Column="0" Width="10" Height="10" Fill="#4CAF50" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtStatus" Grid.Row="0" Grid.Column="1" Text="Готов к работе" FontSize="12.5" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="#B8BEC8"/>
                 <!-- ГРАФИЧЕСКИЕ ВИДЖЕТЫ: КОНТЕКСТ И ЛИМИТЫ ИСПОЛЬЗОВАНИЯ -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel x:Name="PnlStatusTelemetry" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0">
                     <!-- ГРАФИЧЕСКИЙ ВИДЖЕТ ЗАПОЛНЕННОСТИ КОНТЕКСТА -->
                     <Border x:Name="BorderContextWidget"
                             Background="#1C1F26" BorderBrush="#2D333B" BorderThickness="1"
-                            CornerRadius="5" Padding="5,2" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,5,0"
+                            CornerRadius="6" Padding="8,3" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,8,0"
                             ToolTip="Заполненность контекстного окна модели. Нажмите для подробного анализа.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="🧠" FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="🧠" FontSize="14" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             
                             <!-- Графическая полоса прогресса (Progress Bar) -->
                             <ProgressBar x:Name="PrgContext" Template="{StaticResource ContextProgressBarTemplate}"
-                                         Width="42" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Width="48" Height="11" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
-                                         Foreground="#4EC9B0" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                         Foreground="#4EC9B0" Margin="0,0,6,0" VerticalAlignment="Center"/>
 
                             <!-- Числовой текст: 108k / 1.0M -->
-                            <TextBlock x:Name="TxtContextTokens" Text="0 / 1.0M" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtContextTokens" Text="0 / 1.0M" FontSize="13.5" Foreground="#E2E6EC" FontFamily="Segoe UI" Margin="0,0,6,0" VerticalAlignment="Center"/>
 
                             <!-- Графический бейдж с процентом -->
-                            <Border x:Name="BorderContextBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtContextPercent" Text="0%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
+                            <Border x:Name="BorderContextBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtContextPercent" Text="0%" FontSize="13.5" FontWeight="Bold" Foreground="#4EC9B0"/>
                             </Border>
                         </StackPanel>
                     </Border>
@@ -545,14 +542,14 @@ if (-not (Test-Path $defaultAgyPath)) {
                     <!-- ГРАФИЧЕСКИЙ ВИДЖЕТ ЛИМИТОВ ИСПОЛЬЗОВАНИЯ (5-ЧАСОВОЙ И НЕДЕЛЬНЫЙ) -->
                     <Border x:Name="BorderLimitsWidget"
                             Background="#1C1F26" BorderBrush="#2D333B" BorderThickness="1"
-                            CornerRadius="5" Padding="5,2" Cursor="Hand" VerticalAlignment="Center"
+                            CornerRadius="6" Padding="9,3" Cursor="Hand" VerticalAlignment="Center"
                             ToolTip="Квоты API (5-часовой и недельный лимиты). Нажмите для дашборда квот или нажмите [F5] для обновления.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <!-- Иконка молнии (в обычном режиме) -->
-                            <TextBlock x:Name="TxtLimitsIcon" Text="⚡" FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsIcon" Text="⚡" FontSize="14.5" Margin="0,0,5,0" VerticalAlignment="Center"/>
 
                             <!-- Векторный анимированный спиннер обновления лимитов (виден при синхронизации) -->
-                            <Viewbox x:Name="SpinnerLimits" Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Viewbox x:Name="SpinnerLimits" Width="15" Height="15" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Canvas Width="24" Height="24">
                                     <Ellipse Width="20" Height="20" Canvas.Left="2" Canvas.Top="2"
                                              Stroke="#2D3545" StrokeThickness="3"/>
@@ -567,36 +564,40 @@ if (-not (Test-Path $defaultAgyPath)) {
                             </Viewbox>
 
                             <!-- 5-часовой лимит -->
-                            <TextBlock Text="5ч" FontSize="10" FontWeight="SemiBold" Foreground="#8B949E" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="5ч" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             <ProgressBar x:Name="PrgLimits" Template="{StaticResource LimitsProgressBarTemplate}"
-                                         Width="28" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Width="42" Height="11" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
-                                         Foreground="#4EC9B0" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtLimitsSummary" Text="--" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <Border x:Name="BorderLimitsBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtLimitsPercent" Text="100%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
+                                         Foreground="#4EC9B0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsSummary" Text="--" FontSize="14" Foreground="#E6EDF3" FontFamily="Segoe UI" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderLimitsBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="4" Padding="7,1" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtLimitsPercent" Text="100%" FontSize="14" FontWeight="Bold" Foreground="#4EC9B0"/>
                             </Border>
 
                             <!-- Разделитель пулов -->
-                            <Border Width="1" Height="12" Background="#30363D" Margin="4,0,4,0" VerticalAlignment="Center"/>
+                            <Border Width="1" Height="18" Background="#3B434E" Margin="9,0,9,0" VerticalAlignment="Center"/>
 
                             <!-- Недельный лимит -->
-                            <TextBlock Text="7д" FontSize="10" FontWeight="SemiBold" Foreground="#8B949E" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="7д" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             <ProgressBar x:Name="PrgLimitsWeekly" Template="{StaticResource LimitsProgressBarTemplate}"
-                                         Width="28" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Width="42" Height="11" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
-                                         Foreground="#4EC9B0" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtLimitsWeeklySummary" Text="--" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <Border x:Name="BorderLimitsWeeklyBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtLimitsWeeklyPercent" Text="100%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
+                                         Foreground="#4EC9B0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsWeeklySummary" Text="--" FontSize="14" Foreground="#E6EDF3" FontFamily="Segoe UI" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderLimitsWeeklyBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="4" Padding="7,1" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtLimitsWeeklyPercent" Text="100%" FontSize="14" FontWeight="Bold" Foreground="#4EC9B0"/>
                             </Border>
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <TextBlock x:Name="TxtZoom" Grid.Column="4" Text="🔍 100%" FontSize="11.5" ToolTip="Масштаб шрифта: 100% (13pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand"/>
-                <TextBlock x:Name="TxtConversationId" Grid.Column="6" Text="Диалог: Новый" FontSize="11.5" MaxWidth="94" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand" ToolTip="Нажмите, чтобы открыть менеджер разговоров"/>
-                <Button x:Name="BtnClearLog" Grid.Column="8" Content="Очистить лог" Padding="5,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42"/>
-                <Button x:Name="BtnTheme" Grid.Column="10" Content="🎨 Тема ▾" Padding="5,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42" ToolTip="Оформление лаунчера: тёмное или игровое «Пустошь»"/>
+
+                <!-- ПРАВЫЕ ЭЛЕМЕНТЫ УПРАВЛЕНИЯ СТАТУС-БАРА -->
+                <StackPanel x:Name="PnlStatusControls" Grid.Row="0" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock x:Name="TxtZoom" Text="🔍 100%" FontSize="12" Margin="0,0,10,0" ToolTip="Масштаб шрифта: 100% (13pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)" VerticalAlignment="Center" Foreground="#9EA7B3" Cursor="Hand"/>
+                    <TextBlock x:Name="TxtConversationId" Text="Диалог: Новый" FontSize="12" MaxWidth="110" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#9EA7B3" Cursor="Hand" ToolTip="Нажмите, чтобы открыть менеджер разговоров"/>
+                    <Button x:Name="BtnClearLog" Content="Очистить лог" Margin="0,0,6,0" Padding="6,2" FontSize="11.5" Background="#252526" BorderBrush="#3E3E42"/>
+                    <Button x:Name="BtnTheme" Content="🎨 Тема ▾" Padding="6,2" FontSize="11.5" Background="#252526" BorderBrush="#3E3E42" ToolTip="Оформление лаунчера: тёмное или игровое «Пустошь»"/>
+                </StackPanel>
             </Grid>
         </Border>
     </Grid>
@@ -665,6 +666,9 @@ $btnSend                = $window.FindName("BtnSend")
 $btnStop                = $window.FindName("BtnStop")
 $statusDot              = $window.FindName("StatusDot")
 $txtStatus              = $window.FindName("TxtStatus")
+$gridStatusBar          = $window.FindName("GridStatusBar")
+$pnlStatusTelemetry     = $window.FindName("PnlStatusTelemetry")
+$pnlStatusControls      = $window.FindName("PnlStatusControls")
 $borderContextWidget    = $window.FindName("BorderContextWidget")
 $prgContext             = $window.FindName("PrgContext")
 $txtContextTokens       = $window.FindName("TxtContextTokens")
@@ -2696,10 +2700,49 @@ if ($loadedCfg) {
     }
 }
 
+$script:StatusBarStacked = $false
+
+function Update-StatusBarLayout {
+    if (-not $gridStatusBar -or -not $pnlStatusTelemetry -or -not $pnlStatusControls) { return }
+    $availWidth = [double]$gridStatusBar.ActualWidth
+    if ($availWidth -le 1.0) { return }
+
+    $infSize = [System.Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity)
+    $pnlStatusTelemetry.Measure($infSize)
+    $pnlStatusControls.Measure($infSize)
+
+    $teleW = [math]::Max(0.0, $pnlStatusTelemetry.DesiredSize.Width - $pnlStatusTelemetry.Margin.Left - $pnlStatusTelemetry.Margin.Right)
+    $ctrlW = [math]::Max(0.0, $pnlStatusControls.DesiredSize.Width - $pnlStatusControls.Margin.Left - $pnlStatusControls.Margin.Right)
+    $minStatusReserve = 125.0
+    $threshold = $teleW + $ctrlW + $minStatusReserve
+    $hysteresis = if ($script:StatusBarStacked) { 24.0 } else { 0.0 }
+    $shouldStack = ($availWidth -lt ($threshold + $hysteresis))
+
+    if ($shouldStack -eq $script:StatusBarStacked) { return }
+    $script:StatusBarStacked = $shouldStack
+
+    if ($shouldStack) {
+        [System.Windows.Controls.Grid]::SetRow($pnlStatusTelemetry, 1)
+        [System.Windows.Controls.Grid]::SetColumn($pnlStatusTelemetry, 0)
+        [System.Windows.Controls.Grid]::SetColumnSpan($pnlStatusTelemetry, 4)
+        $pnlStatusTelemetry.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
+        $pnlStatusTelemetry.Margin = [System.Windows.Thickness]::new(0, 5, 0, 0)
+        if ($txtStatus) { [System.Windows.Controls.Grid]::SetColumnSpan($txtStatus, 2) }
+    } else {
+        [System.Windows.Controls.Grid]::SetRow($pnlStatusTelemetry, 0)
+        [System.Windows.Controls.Grid]::SetColumn($pnlStatusTelemetry, 2)
+        [System.Windows.Controls.Grid]::SetColumnSpan($pnlStatusTelemetry, 1)
+        $pnlStatusTelemetry.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+        $pnlStatusTelemetry.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+        if ($txtStatus) { [System.Windows.Controls.Grid]::SetColumnSpan($txtStatus, 1) }
+    }
+}
+
 function Update-ZoomDisplay {
     $pct = [math]::Round(($global:CurrentFontSize / $global:DefaultFontSize) * 100)
     $txtZoom.Text = "🔍 $pct%"
     $txtZoom.ToolTip = "Масштаб шрифта: $pct% ($($global:CurrentFontSize)pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)"
+    Update-StatusBarLayout
 }
 
 function Set-AppZoom {
@@ -5805,6 +5848,7 @@ function Update-ContextDisplay {
             $global:ActiveTab.ContextStats = $stats
         } catch {}
     }
+    Update-StatusBarLayout
 }
 
 function Show-ContextDetailsDialog {
@@ -6804,6 +6848,7 @@ function Update-LimitsDisplay {
             }
         }
     }
+    Update-StatusBarLayout
 }
 
 function Request-ManualQuotaRefresh {
@@ -10344,6 +10389,11 @@ $txtConversationId.Add_MouseDown({
         Show-ConversationSelectorWindow
     }
 })
+
+# Адаптивная перекомпоновка статус-бара при изменении ширины окна
+if ($gridStatusBar) {
+    $gridStatusBar.Add_SizeChanged({ Update-StatusBarLayout })
+}
 
 # Интерактивный графический виджет контекста: ховер-эффект и вызов диалога подробного анализа
 if ($borderContextWidget) {
