@@ -6811,7 +6811,12 @@ function Append-ResponseTime($Seconds, $Document) {
     } else {
         "${Seconds} сек"
     }
-    Append-ChatFormatted -Text "⏱️ Время ответа: $realTimeStr`r`n" -Color "#888888" -Document $Document
+    $pTime = [System.Windows.Documents.Paragraph]::new()
+    $pTime.Margin = [System.Windows.Thickness]::new(0, 2, 0, 2)
+    $rTime = [System.Windows.Documents.Run]::new("⏱️ Время ответа: $realTimeStr")
+    $rTime.Foreground = Get-CachedBrush "#888888"
+    $pTime.Inlines.Add($rTime)
+    $Document.Blocks.Add($pTime)
 }
 
 function Format-Quota5hText($pool) {
