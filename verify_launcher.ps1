@@ -2291,6 +2291,43 @@ try {
             Remove-Item -LiteralPath $attItem.AnnotatedFilePath -Force -ErrorAction SilentlyContinue
         }
         Clear-AttachedImages
+
+        # 31.5. Повторное прикрепление из ещё открытого просмотрщика после удаления вложения пользователем
+        $viewerReattach = Show-ImageViewerWindow -FilePath $samplePng -Title "Reattach" -ReturnWindow
+        $vReState = $viewerReattach.Tag
+        & $vReState.PerformAttach
+        if ($global:AttachedImages.Count -ne 1) {
+            Write-Error "Первичное прикрепление в 31.5 не сработало!"
+            exit 1
+        }
+        Clear-AttachedImages
+        & $vReState.PerformAttach
+        if ($global:AttachedImages.Count -ne 1) {
+            Write-Error "Повторное прикрепление из открытого просмотрщика после удаления вложения не сработало (ошибка устаревшего AttachedItem)!"
+            exit 1
+        }
+        $viewerReattach.Close()
+        Clear-AttachedImages
+
+        # 31.6. Append-ResponseTime и Append-ChatStatusLine: отдельный Paragraph без склейки и без лишних пустых строк
+        $rtDoc = [System.Windows.Documents.FlowDocument]::new()
+        Append-MarkdownFormatted -Text "Финальный текст ответа." -Document $rtDoc -BaseColor "#D4D4D4" -FontSize 13.0
+        $blocksBeforeRt = $rtDoc.Blocks.Count
+        Append-ResponseTime -Seconds 12.4 -Document $rtDoc
+        Append-ResponseTime -Seconds $null -Document $rtDoc
+        Append-ChatStatusLine -Text "[ИНФО] Проверка статуса" -Color "#6A9955" -Document $rtDoc
+        if ($rtDoc.Blocks.Count -ne ($blocksBeforeRt + 2)) {
+            Write-Error "Append-ResponseTime/Append-ChatStatusLine создали неверное число блоков ($($rtDoc.Blocks.Count) вместо $($blocksBeforeRt + 2))!"
+            exit 1
+        }
+        $rtBlocks = @($rtDoc.Blocks)
+        $pAnswer = [System.Windows.Documents.TextRange]::new($rtBlocks[$blocksBeforeRt - 1].ContentStart, $rtBlocks[$blocksBeforeRt - 1].ContentEnd).Text.Trim()
+        $pTimeText = [System.Windows.Documents.TextRange]::new($rtBlocks[$blocksBeforeRt].ContentStart, $rtBlocks[$blocksBeforeRt].ContentEnd).Text.Trim()
+        $pInfoText = [System.Windows.Documents.TextRange]::new($rtBlocks[$blocksBeforeRt + 1].ContentStart, $rtBlocks[$blocksBeforeRt + 1].ContentEnd).Text.Trim()
+        if ($pAnswer -ne "Финальный текст ответа." -or $pTimeText -ne "⏱️ Время ответа: 12.4 сек" -or $pInfoText -ne "[ИНФО] Проверка статуса") {
+            Write-Error "Текст абзацев склеился или исказился: Answer='$pAnswer', Time='$pTimeText', Info='$pInfoText'"
+            exit 1
+        }
     } finally {
         $global:ActiveTab.Workspace = $origTabWs
         $txtWorkspace.Text = $origTxtWs

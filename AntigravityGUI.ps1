@@ -1970,7 +1970,9 @@ function Show-ImageViewerWindow {
     # Сохранение и запекание разметки в _annotated.png
     $PerformApply = {
         if ($state.ShapesList.Count -eq 0) {
-            [System.Windows.MessageBox]::Show("Сначала нарисуйте хотя бы один маркер (рамку или стрелку) на изображении.", "Разметка не найдена", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
+            if (-not $isHeadlessEnv) {
+                [System.Windows.MessageBox]::Show("Сначала нарисуйте хотя бы один маркер (рамку или стрелку) на изображении.", "Разметка не найдена", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
+            }
             return $false
         }
 
@@ -2009,9 +2011,9 @@ function Show-ImageViewerWindow {
             $baseFn = [System.IO.Path]::GetFileNameWithoutExtension($state.TargetPath)
             $cleanBase = $baseFn -replace '_annotated$', ''
 
-            $targetAtt = $state.AttachedItem
+            $targetAtt = if ($state.AttachedItem -and $global:AttachedImages.Contains($state.AttachedItem)) { $state.AttachedItem } else { $null }
             if (-not $targetAtt) {
-                $targetAtt = $global:AttachedImages | Where-Object { $_.FilePath -eq $state.TargetPath -or $_.FilePath -eq (Join-Path $srcDir "${cleanBase}.png") } | Select-Object -First 1
+                $targetAtt = $global:AttachedImages | Where-Object { $_.FilePath -eq $state.TargetPath -or $_.AnnotatedFilePath -eq $state.TargetPath } | Select-Object -First 1
             }
 
             $isAlreadyInAttachDir = $false
@@ -2107,6 +2109,7 @@ function Show-ImageViewerWindow {
 
             $state.BtnApply.Content = "✅ Разметка сохранена!"
             $state.BtnApply.Background = (Get-CachedBrush "#1F6FEB" metal)
+            if ($state.ApplyTimer) { try { $state.ApplyTimer.Stop() } catch {} }
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(2000)
             $t.Add_Tick({
@@ -2114,10 +2117,13 @@ function Show-ImageViewerWindow {
                 $state.BtnApply.Background = (Get-CachedBrush "#238636" metal)
                 $t.Stop()
             }.GetNewClosure())
+            $state.ApplyTimer = $t
             $t.Start()
             return $true
         } catch {
-            [System.Windows.MessageBox]::Show("Не удалось сохранить разметку: $($_.ToString())", "Ошибка сохранения", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+            if (-not $isHeadlessEnv) {
+                [System.Windows.MessageBox]::Show("Не удалось сохранить разметку: $($_.ToString())", "Ошибка сохранения", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+            }
             return $false
         }
     }.GetNewClosure()
@@ -2128,7 +2134,7 @@ function Show-ImageViewerWindow {
             $ok = & $PerformApply
             if (-not $ok) { return }
         } else {
-            $targetAtt = $state.AttachedItem
+            $targetAtt = if ($state.AttachedItem -and $global:AttachedImages.Contains($state.AttachedItem)) { $state.AttachedItem } else { $null }
             if (-not $targetAtt) {
                 $targetAtt = $global:AttachedImages | Where-Object { $_.FilePath -eq $state.TargetPath -or $_.AnnotatedFilePath -eq $state.TargetPath } | Select-Object -First 1
             }
@@ -2148,6 +2154,7 @@ function Show-ImageViewerWindow {
         if ($state.BtnAttachToMsg) {
             $state.BtnAttachToMsg.Content = "✅ Прикреплено!"
             $state.BtnAttachToMsg.Background = (Get-CachedBrush "#238636" metal)
+            if ($state.AttachTimer) { try { $state.AttachTimer.Stop() } catch {} }
             $tAtt = [System.Windows.Threading.DispatcherTimer]::new()
             $tAtt.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tAtt.Add_Tick({
@@ -2155,6 +2162,7 @@ function Show-ImageViewerWindow {
                 $state.BtnAttachToMsg.Background = (Get-CachedBrush "#1F6FEB" metal)
                 $tAtt.Stop()
             }.GetNewClosure())
+            $state.AttachTimer = $tAtt
             $tAtt.Start()
         }
     }.GetNewClosure()
@@ -3206,6 +3214,27 @@ function Append-ChatFormatted {
     }
 }
 
+function Append-ChatStatusLine {
+    param(
+        [Parameter(Mandatory=$true)][string]$Text,
+        [string]$Color = "#888888",
+        [switch]$Bold,
+        $Document = $null
+    )
+    $doc = if ($Document) { $Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
+    if (-not $doc -or [string]::IsNullOrWhiteSpace($Text)) { return }
+    $effFontSize = if ($global:CurrentFontSize -and $global:CurrentFontSize -gt 0) { [double]$global:CurrentFontSize } else { 13.0 }
+    $p = [System.Windows.Documents.Paragraph]::new()
+    $p.Margin = [System.Windows.Thickness]::new(0, 2, 0, 2)
+    $p.LineHeight = [math]::Round([math]::Max(20.0, $effFontSize * 1.55))
+    $p.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+    $run = [System.Windows.Documents.Run]::new($Text.TrimEnd("`r", "`n"))
+    $run.Foreground = Get-CachedBrush $Color
+    $run.FontWeight = if ($Bold) { [System.Windows.FontWeights]::Bold } else { $global:ThemeTextWeight }
+    $p.Inlines.Add($run)
+    $doc.Blocks.Add($p)
+}
+
 # Модели пишут числа и знаки формулами LaTeX: $112 \times 48$, $\pm 16$.
 # Convert-LatexInline превращает текст формулы без знаков $ в обычный текст со знаками ×, ± и подобными.
 $global:LatexSymbolMap = @(
@@ -3290,7 +3319,7 @@ function Parse-InlineMarkdownRuns {
     $codeBg = Get-CachedBrush "#28282B"
     $codeFont = [System.Windows.Media.FontFamily]::new("Consolas, Cascadia Code, Courier New")
 
-    $pattern = '(?<image>!\[(?<imgalt>[^\]\r\n]*)\]\((?:<(?<imgurl_angle>[^>\r\n]+)>|(?<imgurl>(?:[^()\r\n]|\([^()\r\n]*\))+?))(?:\s+"[^"\r\n]*")?\))|(?<link>\[(?<linktext>[^\]\r\n]+)\]\((?:<(?<linkurl_angle>[^>\r\n]+)>|(?<linkimgurl>[^\)\r\n]+?\.(?i:png|jpg|jpeg|webp|bmp|gif)(?:[?#][^\)\s\r\n]*)?)|(?<linkurl>[^\)\s\r\n]+))\))|(?<codeblock>`[^`\r\n]+`)|(?<bolditalic>\*\*\*[^*]+?\*\*\*|___[^_]+?___)|(?<bold>\*\*[^*]+?\*\*|__[^_]+?__)|(?<italic>\*[^*]+?\*|(?<=\s|^)_[^_]+?_(?=\s|$|[.,!?:;]))|(?<strike>~~[^~]+?~~)|(?<math>(?<![\w$\\])\$(?=[^\s$])(?<tex>[^$\r\n]+?)(?<=[^\s$\\])\$(?![\w$]))'
+    $pattern = '(?<image>!\[(?<imgalt>[^\]\r\n]*)\]\((?:<(?<imgurl_angle>[^>\r\n]+)>|(?<imgurl>(?:[^()\r\n]|\([^()\r\n]*\))+?))(?:\s+"[^"\r\n]*")?\))|(?<link>\[(?<linktext>[^\]\r\n]+)\]\((?:<(?<linkurl_angle>[^>\r\n]+)>|(?<linkimgurl>[^\)\r\n]+?\.(?i:png|jpg|jpeg|webp|bmp|gif)(?:[?#][^\)\s\r\n]*)?)|(?<linkurl>[^\)\s\r\n]+))(?:\s+"[^"\r\n]*")?\))|(?<codeblock>`[^`\r\n]+`)|(?<bolditalic>\*\*\*[^*]+?\*\*\*|___[^_]+?___)|(?<bold>\*\*[^*]+?\*\*|__[^_]+?__)|(?<italic>\*[^*]+?\*|(?<=\s|^)_[^_]+?_(?=\s|$|[.,!?:;]))|(?<strike>~~[^~]+?~~)|(?<math>(?<![\w$\\])\$(?=[^\s$])(?<tex>[^$\r\n]+?)(?<=[^\s$\\])\$(?![\w$]))'
 
     $lastIndex = 0
     $matches = [regex]::Matches($LineText, $pattern)
@@ -3588,7 +3617,7 @@ function New-ChatImageCard {
     $btnAttach.FontSize = 11.0
     $btnAttach.Padding = [System.Windows.Thickness]::new(8, 3, 8, 3)
     $btnAttach.Cursor = [System.Windows.Input.Cursors]::Hand
-    $btnAttach.Tag = [pscustomobject]@{ Path = $FilePath; Btn = $btnAttach }
+    $btnAttach.Tag = [pscustomobject]@{ Path = $FilePath; Btn = $btnAttach; Timer = $null }
     $btnAttach.Add_Click({
         param($s, $e)
         $e.Handled = $true
@@ -3602,6 +3631,7 @@ function New-ChatImageCard {
             $btnRef.Content = "✅ Прикреплено"
             $btnRef.Background = Get-CachedBrush "#238636" metal
             $btnRef.BorderBrush = Get-CachedBrush "#2EA043" metal
+            if ($info.Timer) { try { $info.Timer.Stop() } catch {} }
             $tReset = [System.Windows.Threading.DispatcherTimer]::new()
             $tReset.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tReset.Add_Tick({
@@ -3610,6 +3640,7 @@ function New-ChatImageCard {
                 $btnRef.BorderBrush = Get-CachedBrush "#388BFD" metal
                 $tReset.Stop()
             }.GetNewClosure())
+            $info.Timer = $tReset
             $tReset.Start()
         }
     })
@@ -4217,14 +4248,6 @@ function Append-MarkdownFormatted {
             $p.Inlines.Add($run)
             $doc.Blocks.Add($p)
         } catch {}
-    }
-
-    # Если блок кода не был закрыт до конца файла
-    if ($inCodeBlock -and $codeLines.Count -gt 0) {
-        $p = [System.Windows.Documents.Paragraph]::new()
-        $p.FontFamily = [System.Windows.Media.FontFamily]::new("Consolas, Cascadia Code, Courier New")
-        $p.Inlines.Add([System.Windows.Documents.Run]::new([string]::Join("`r`n", $codeLines)))
-        $doc.Blocks.Add($p)
     }
 }
 
@@ -6798,25 +6821,23 @@ function Request-ManualQuotaRefresh {
     })
 }
 
-function Append-ResponseTime($Seconds, $Document) {
-    # Строка «Время ответа» в чате: и после обычного конца хода, и после ошибки
-    if ($null -eq $Seconds) {
-        Append-ChatFormatted -Text "`r`n" -Color "#D4D4D4" -Document $Document
-        return
-    }
-    $realTimeStr = if ($Seconds -ge 60) {
-        $m = [int][math]::Floor($Seconds / 60)
-        $s = [math]::Round($Seconds % 60, 1)
-        "${m} мин ${s} сек"
+function Append-ResponseTime($Seconds = $null, $Document = $null, [string]$Text = $null) {
+    # Единый вывод строки «Время ответа» для live-чата, ошибок и истории диалогов
+    $realTimeStr = if (-not [string]::IsNullOrWhiteSpace($Text)) {
+        $Text.Trim()
+    } elseif ($null -ne $Seconds) {
+        if ($Seconds -ge 60) {
+            $m = [int][math]::Floor($Seconds / 60)
+            $s = [math]::Round($Seconds % 60, 1)
+            "${m} мин ${s} сек"
+        } else {
+            "${Seconds} сек"
+        }
     } else {
-        "${Seconds} сек"
+        $null
     }
-    $pTime = [System.Windows.Documents.Paragraph]::new()
-    $pTime.Margin = [System.Windows.Thickness]::new(0, 2, 0, 2)
-    $rTime = [System.Windows.Documents.Run]::new("⏱️ Время ответа: $realTimeStr")
-    $rTime.Foreground = Get-CachedBrush "#888888"
-    $pTime.Inlines.Add($rTime)
-    $Document.Blocks.Add($pTime)
+    if (-not $realTimeStr) { return }
+    Append-ChatStatusLine -Text "⏱️ Время ответа: $realTimeStr" -Color "#888888" -Document $Document
 }
 
 function Format-Quota5hText($pool) {
@@ -8007,13 +8028,9 @@ function Populate-ConversationTranscriptToLog {
                 }
 
                 Write-PerfLog "  ход: вывод $($consolidated.Count) блоков занял $($turnSw.ElapsedMilliseconds) мс"
-                # 3. Разделительный перенос строки и время ответа агента (как в live-чате)
-                if ($agentHeaderAdded) {
-                    if ($turn.ResponseTimeStr) {
-                        Append-ChatFormatted -Text "`r`n⏱️ Время ответа: $($turn.ResponseTimeStr)`r`n`r`n" -Color "#888888" -Document $doc
-                    } else {
-                        Append-ChatFormatted -Text "`r`n" -Color "#D4D4D4" -Document $doc
-                    }
+                # 3. Время ответа агента (единым Paragraph с live-чатом)
+                if ($agentHeaderAdded -and $turn.ResponseTimeStr) {
+                    Append-ResponseTime -Text $turn.ResponseTimeStr -Document $doc
                 }
             }
         }
@@ -9911,7 +9928,7 @@ $uiTimer.Add_Tick({
                             [void](New-SystemMessageCard -Summary $smsg.Summary -Body $smsg.Body -StartCollapsed -Document $t.Document)
                         }
                     } else {
-                        Append-ChatFormatted -Text "[ИНФО] $($item.Text)`r`n" -Color "#6A9955" -Document $t.Document
+                        Append-ChatStatusLine -Text "[ИНФО] $($item.Text)" -Color "#6A9955" -Document $t.Document
                     }
                     if ($t -eq $global:ActiveTab) { Scroll-ChatLogToEnd }
                 }
@@ -9983,7 +10000,7 @@ $uiTimer.Add_Tick({
                     # agy может закрыть ход без текста ответа: например, сразу после сообщения о конце фоновой задачи.
                     # Тогда в чате было бы одно время ответа. Остановку кнопкой «Стоп» это не касается.
                     if (-not $t.SyncState.TurnGotText -and -not $t.SyncState.StopRequested) {
-                        Append-ChatFormatted -Text "`r`n⚠️ agy закрыл ход без текста ответа: модель ничего не написала после последнего шага. Напишите «продолжай», и модель ответит.`r`n" -Color "#E2C08D" -Document $t.Document
+                        Append-ChatStatusLine -Text "⚠️ agy закрыл ход без текста ответа: модель ничего не написала после последнего шага. Напишите «продолжай», и модель ответит." -Color "#E2C08D" -Document $t.Document
                     }
 
                     Append-ResponseTime -Seconds $doneSec -Document $t.Document
