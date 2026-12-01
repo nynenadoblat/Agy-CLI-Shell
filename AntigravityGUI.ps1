@@ -498,61 +498,61 @@ if (-not (Test-Path $defaultAgyPath)) {
         </Grid>
 
         <!-- СТАТУС БАР -->
-        <Border x:Name="BorderStatusBar" Grid.Row="4" Background="#141414" BorderBrush="#252526" BorderThickness="1" CornerRadius="4" Padding="8,4">
+        <Border x:Name="BorderStatusBar" Grid.Row="4" Background="#141414" BorderBrush="#252526" BorderThickness="1" CornerRadius="4" Padding="6,4">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="6"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="6"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="6"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="4"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Ellipse x:Name="StatusDot" Grid.Column="0" Width="10" Height="10" Fill="#4CAF50" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                <TextBlock x:Name="TxtStatus" Grid.Column="1" Text="Готов к работе" VerticalAlignment="Center" Foreground="#AAAAAA"/>
+                <Ellipse x:Name="StatusDot" Grid.Column="0" Width="10" Height="10" Fill="#4CAF50" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtStatus" Grid.Column="1" Text="Готов к работе" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,0,5,0" VerticalAlignment="Center" Foreground="#AAAAAA"/>
                 <!-- ГРАФИЧЕСКИЕ ВИДЖЕТЫ: КОНТЕКСТ И ЛИМИТЫ ИСПОЛЬЗОВАНИЯ -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- ГРАФИЧЕСКИЙ ВИДЖЕТ ЗАПОЛНЕННОСТИ КОНТЕКСТА -->
                     <Border x:Name="BorderContextWidget"
                             Background="#1C1F26" BorderBrush="#2D333B" BorderThickness="1"
-                            CornerRadius="5" Padding="7,3" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,8,0"
+                            CornerRadius="5" Padding="5,2" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,5,0"
                             ToolTip="Заполненность контекстного окна модели. Нажмите для подробного анализа.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="🧠" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="🧠" FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center"/>
                             
                             <!-- Графическая полоса прогресса (Progress Bar) -->
                             <ProgressBar x:Name="PrgContext" Template="{StaticResource ContextProgressBarTemplate}"
-                                         Width="75" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Width="42" Height="8" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
-                                         Foreground="#4EC9B0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                         Foreground="#4EC9B0" Margin="0,0,4,0" VerticalAlignment="Center"/>
 
                             <!-- Числовой текст: 108k / 1.0M -->
-                            <TextBlock x:Name="TxtContextTokens" Text="0 / 1.0M" FontSize="11" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtContextTokens" Text="0 / 1.0M" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,4,0" VerticalAlignment="Center"/>
 
                             <!-- Графический бейдж с процентом -->
-                            <Border x:Name="BorderContextBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="4,0" VerticalAlignment="Center">
+                            <Border x:Name="BorderContextBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="TxtContextPercent" Text="0%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
                             </Border>
                         </StackPanel>
                     </Border>
 
-                    <!-- ГРАФИЧЕСКИЙ ВИДЖЕТ ЛИМИТОВ ИСПОЛЬЗОВАНИЯ -->
+                    <!-- ГРАФИЧЕСКИЙ ВИДЖЕТ ЛИМИТОВ ИСПОЛЬЗОВАНИЯ (5-ЧАСОВОЙ И НЕДЕЛЬНЫЙ) -->
                     <Border x:Name="BorderLimitsWidget"
                             Background="#1C1F26" BorderBrush="#2D333B" BorderThickness="1"
-                            CornerRadius="5" Padding="7,3" Cursor="Hand" VerticalAlignment="Center"
-                            ToolTip="Суточные лимиты использования (RPD, RPM, квоты токенов). Нажмите для дашборда квот или нажмите [F5] для обновления.">
+                            CornerRadius="5" Padding="5,2" Cursor="Hand" VerticalAlignment="Center"
+                            ToolTip="Квоты API (5-часовой и недельный лимиты). Нажмите для дашборда квот или нажмите [F5] для обновления.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <!-- Иконка молнии (в обычном режиме) -->
-                            <TextBlock x:Name="TxtLimitsIcon" Text="⚡" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsIcon" Text="⚡" FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center"/>
 
                             <!-- Векторный анимированный спиннер обновления лимитов (виден при синхронизации) -->
-                            <Viewbox x:Name="SpinnerLimits" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Viewbox x:Name="SpinnerLimits" Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Canvas Width="24" Height="24">
                                     <Ellipse Width="20" Height="20" Canvas.Left="2" Canvas.Top="2"
                                              Stroke="#2D3545" StrokeThickness="3"/>
@@ -565,27 +565,38 @@ if (-not (Test-Path $defaultAgyPath)) {
                                     </Path>
                                 </Canvas>
                             </Viewbox>
-                            
-                            <!-- Графическая полоса прогресса лимитов -->
+
+                            <!-- 5-часовой лимит -->
+                            <TextBlock Text="5ч" FontSize="10" FontWeight="SemiBold" Foreground="#8B949E" Margin="0,0,3,0" VerticalAlignment="Center"/>
                             <ProgressBar x:Name="PrgLimits" Template="{StaticResource LimitsProgressBarTemplate}"
-                                         Width="70" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Width="28" Height="8" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
-                                         Foreground="#4EC9B0" Margin="0,0,6,0" VerticalAlignment="Center"/>
-
-                            <!-- Текст времени сброса лимита -->
-                            <TextBlock x:Name="TxtLimitsSummary" Text="Сброс: --" FontSize="11" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,6,0" VerticalAlignment="Center"/>
-
-                            <!-- Графический бейдж с остатком квоты -->
-                            <Border x:Name="BorderLimitsBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="4,0" VerticalAlignment="Center">
+                                         Foreground="#4EC9B0" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsSummary" Text="--" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderLimitsBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="TxtLimitsPercent" Text="100%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
+                            </Border>
+
+                            <!-- Разделитель пулов -->
+                            <Border Width="1" Height="12" Background="#30363D" Margin="4,0,4,0" VerticalAlignment="Center"/>
+
+                            <!-- Недельный лимит -->
+                            <TextBlock Text="7д" FontSize="10" FontWeight="SemiBold" Foreground="#8B949E" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <ProgressBar x:Name="PrgLimitsWeekly" Template="{StaticResource LimitsProgressBarTemplate}"
+                                         Width="28" Height="8" Minimum="0" Maximum="100" Value="0"
+                                         Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
+                                         Foreground="#4EC9B0" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimitsWeeklySummary" Text="--" FontSize="10.5" Foreground="#CCCCCC" FontFamily="Consolas, Segoe UI" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderLimitsWeeklyBadge" Background="#1B2F2B" BorderBrush="#244B3F" BorderThickness="1" CornerRadius="3" Padding="3,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtLimitsWeeklyPercent" Text="100%" FontSize="10" FontWeight="Bold" Foreground="#4EC9B0"/>
                             </Border>
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <TextBlock x:Name="TxtZoom" Grid.Column="4" Text="🔍 100% (13pt)" ToolTip="Масштаб шрифта: зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand"/>
-                <TextBlock x:Name="TxtConversationId" Grid.Column="6" Text="Диалог: Новый" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand" ToolTip="Нажмите, чтобы открыть менеджер разговоров"/>
-                <Button x:Name="BtnClearLog" Grid.Column="8" Content="Очистить лог" Padding="8,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42"/>
-                <Button x:Name="BtnTheme" Grid.Column="10" Content="🎨 Тема ▾" Padding="8,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42" ToolTip="Оформление лаунчера: тёмное или игровое «Пустошь»"/>
+                <TextBlock x:Name="TxtZoom" Grid.Column="4" Text="🔍 100%" FontSize="11.5" ToolTip="Масштаб шрифта: 100% (13pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand"/>
+                <TextBlock x:Name="TxtConversationId" Grid.Column="6" Text="Диалог: Новый" FontSize="11.5" MaxWidth="94" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#888888" Cursor="Hand" ToolTip="Нажмите, чтобы открыть менеджер разговоров"/>
+                <Button x:Name="BtnClearLog" Grid.Column="8" Content="Очистить лог" Padding="5,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42"/>
+                <Button x:Name="BtnTheme" Grid.Column="10" Content="🎨 Тема ▾" Padding="5,2" FontSize="11" Background="#252526" BorderBrush="#3E3E42" ToolTip="Оформление лаунчера: тёмное или игровое «Пустошь»"/>
             </Grid>
         </Border>
     </Grid>
@@ -667,6 +678,10 @@ $prgLimits              = $window.FindName("PrgLimits")
 $txtLimitsSummary       = $window.FindName("TxtLimitsSummary")
 $borderLimitsBadge      = $window.FindName("BorderLimitsBadge")
 $txtLimitsPercent       = $window.FindName("TxtLimitsPercent")
+$prgLimitsWeekly        = $window.FindName("PrgLimitsWeekly")
+$txtLimitsWeeklySummary = $window.FindName("TxtLimitsWeeklySummary")
+$borderLimitsWeeklyBadge = $window.FindName("BorderLimitsWeeklyBadge")
+$txtLimitsWeeklyPercent = $window.FindName("TxtLimitsWeeklyPercent")
 $txtZoom                = $window.FindName("TxtZoom")
 $txtConversationId      = $window.FindName("TxtConversationId")
 $btnClearLog            = $window.FindName("BtnClearLog")
@@ -2683,7 +2698,8 @@ if ($loadedCfg) {
 
 function Update-ZoomDisplay {
     $pct = [math]::Round(($global:CurrentFontSize / $global:DefaultFontSize) * 100)
-    $txtZoom.Text = "🔍 $pct% ($($global:CurrentFontSize)pt)"
+    $txtZoom.Text = "🔍 $pct%"
+    $txtZoom.ToolTip = "Масштаб шрифта: $pct% ($($global:CurrentFontSize)pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)"
 }
 
 function Set-AppZoom {
@@ -6692,6 +6708,45 @@ function Get-DailyUsageStats {
     }
 }
 
+function Format-QuotaPercentBadge {
+    param(
+        [double]$Percent,
+        [bool]$IsBlocked = $false
+    )
+    if ($IsBlocked -and $Percent -le 0.05) { return "0%" }
+    if ($Percent -lt 10.0 -and $Percent -gt 0.0) { return ("{0:N1}%" -f $Percent) }
+    return "$([math]::Round($Percent))%"
+}
+
+function Set-QuotaPoolStatusBar {
+    param(
+        $ProgressBar,
+        $SummaryTextBlock,
+        $BadgeBorder,
+        $PercentTextBlock,
+        [double]$Percent,
+        [bool]$IsBlocked = $false,
+        [string]$SummaryText = "--",
+        [string]$HealthyColor = '#4EC9B0'
+    )
+    $palette = Get-QuotaThresholdPalette -Percent $Percent -IsBlocked:$IsBlocked -HealthyColor $HealthyColor
+    if ($ProgressBar) {
+        $ProgressBar.Value = [math]::Max(0.0, [math]::Min(100.0, $Percent))
+        $ProgressBar.Foreground = (Get-CachedBrush $palette.Color metal)
+    }
+    if ($SummaryTextBlock) {
+        $SummaryTextBlock.Text = $SummaryText
+    }
+    if ($PercentTextBlock) {
+        $PercentTextBlock.Text = (Format-QuotaPercentBadge -Percent $Percent -IsBlocked:$IsBlocked)
+        $PercentTextBlock.Foreground = (Get-CachedBrush $palette.Color metal)
+    }
+    if ($BadgeBorder) {
+        $BadgeBorder.Background = (Get-CachedBrush $palette.BadgeBg metal)
+        $BadgeBorder.BorderBrush = (Get-CachedBrush $palette.BadgeBorder metal)
+    }
+}
+
 function Update-LimitsDisplay {
     param(
         [string]$modelName = $null,
@@ -6705,58 +6760,33 @@ function Update-LimitsDisplay {
     if (-not $modelName) { $modelName = "gemini-3.8-flash-high" }
 
     $stats = Get-DailyUsageStats -modelName $modelName -ForceRefresh:$ForceRefresh
-    $effPct = if ($null -ne $stats.EffectivePercent) { [double]$stats.EffectivePercent } else { [double]$stats.WeeklyPercent }
 
-    # 1. Полоса прогресса эффективного остатка квоты (min из недельного и 5ч пула)
-    if ($prgLimits) {
-        $prgLimits.Value = $effPct
-        $prgLimits.Foreground = (Get-CachedBrush $stats.Color metal)
-    }
+    # 1. 5-часовой пул (левая секция виджета)
+    $fhDisabled = [bool]$stats.FiveHourDisabled
+    $fhPct = if ($fhDisabled) { 0.0 } else { [double]$stats.FiveHourPercent }
+    $fhBlocked = $fhDisabled -or ($stats.BlockReason -eq "5h") -or ($fhPct -le 0.5)
+    $fhClean = [string]$stats.FiveHourResetsIn
+    $fhSummary = if ($fhDisabled) { "откл" } elseif ($fhClean) { $fhClean } elseif ($fhBlocked) { "исчерпан" } else { "--" }
 
-    # 2. Текст времени сброса ограничивающего пула
-    if ($txtLimitsSummary) {
-        if ($stats.LimitingBucket -eq "5h") {
-            $fhClean = [string]$stats.LimitingResetsIn
-            $txtLimitsSummary.Text = if ($fhClean) { "5ч сброс: $fhClean" } elseif ($stats.IsApiBlocked) { "5ч лимит исчерпан" } else { "5ч пул" }
-        } else {
-            $cleanResetsIn = if ($stats.WeeklyResetsIn) {
-                $cleaned = ($stats.WeeklyResetsIn -replace '\s*\d+м', '').Trim()
-                if (-not $cleaned -and $stats.WeeklyResetsIn) { $stats.WeeklyResetsIn } else { $cleaned }
-            } else { "" }
+    Set-QuotaPoolStatusBar -ProgressBar $prgLimits -SummaryTextBlock $txtLimitsSummary -BadgeBorder $borderLimitsBadge -PercentTextBlock $txtLimitsPercent -Percent $fhPct -IsBlocked:$fhBlocked -SummaryText $fhSummary
 
-            $txtLimitsSummary.Text = if ($stats.IsApiBlocked) {
-                if ($cleanResetsIn) { "Сброс: $cleanResetsIn" } else { "Лимит исчерпан" }
-            } elseif ($cleanResetsIn) {
-                "Сброс: $cleanResetsIn"
-            } else {
-                "Недельный пул"
-            }
-        }
-    }
+    # 2. Недельный пул (правая секция виджета)
+    $wPct = [double]$stats.WeeklyPercent
+    $wBlocked = ($stats.BlockReason -eq "weekly") -or ($wPct -le 0.1)
+    $wClean = if ($stats.WeeklyResetsIn) {
+        $cleaned = ($stats.WeeklyResetsIn -replace '\s*\d+м', '').Trim()
+        if (-not $cleaned -and $stats.WeeklyResetsIn) { $stats.WeeklyResetsIn } else { $cleaned }
+    } else { "" }
+    $wSummary = if ($wClean) { $wClean } elseif ($wBlocked) { "исчерпан" } else { "--" }
 
-    # 3. Бейдж процента доступности ограничивающего пула
-    if ($txtLimitsPercent) {
-        $pctVal = if ($stats.IsApiBlocked -and $effPct -le 0.05) {
-            "0%"
-        } elseif ($effPct -lt 10.0 -and $effPct -gt 0.0) {
-            "{0:N1}%" -f $effPct
-        } else {
-            "$([math]::Round($effPct))%"
-        }
-        $txtLimitsPercent.Text = $pctVal
-        $txtLimitsPercent.Foreground = (Get-CachedBrush $stats.Color metal)
-    }
-    if ($borderLimitsBadge) {
-        $borderLimitsBadge.Background = (Get-CachedBrush $stats.BadgeBg metal)
-        $borderLimitsBadge.BorderBrush = (Get-CachedBrush $stats.BadgeBorder metal)
-    }
+    Set-QuotaPoolStatusBar -ProgressBar $prgLimitsWeekly -SummaryTextBlock $txtLimitsWeeklySummary -BadgeBorder $borderLimitsWeeklyBadge -PercentTextBlock $txtLimitsWeeklyPercent -Percent $wPct -IsBlocked:$wBlocked -SummaryText $wSummary
 
-    # 4. Тултип
+    # 3. Тултип
     if ($borderLimitsWidget) {
         $borderLimitsWidget.ToolTip = $stats.ToolTipText
     }
 
-    # 5. Управление состоянием поля ввода и отправки по статусу квоты
+    # 4. Управление состоянием поля ввода и отправки по статусу квоты
     $activeTab = if ($null -ne $global:ActiveTab) { $global:ActiveTab } else { $null }
     if ($activeTab -and -not $activeTab.SyncState.IsRunning) {
         if ($stats.IsApiBlocked) {
@@ -6786,16 +6816,19 @@ function Request-ManualQuotaRefresh {
 
     # Мгновенная визуальная индикация старта обновления (активный лоадер-спиннер и статус)
     Set-LimitsSyncState $true
-    if ($txtLimitsSummary) {
-        $txtLimitsSummary.Text = "Обновление..."
-    }
-    if ($borderLimitsBadge) {
-        $borderLimitsBadge.Background = (Get-CachedBrush "#3B2E1E" metal)
-        $borderLimitsBadge.BorderBrush = (Get-CachedBrush "#FFA500" metal)
-    }
-    if ($txtLimitsPercent) {
-        $txtLimitsPercent.Text = "..."
-        $txtLimitsPercent.Foreground = (Get-CachedBrush "#FFA500" metal)
+    foreach ($slot in @(
+        @($txtLimitsSummary, $borderLimitsBadge, $txtLimitsPercent, "Обновл..."),
+        @($txtLimitsWeeklySummary, $borderLimitsWeeklyBadge, $txtLimitsWeeklyPercent, "...")
+    )) {
+        if ($slot[0]) { $slot[0].Text = $slot[3] }
+        if ($slot[1]) {
+            $slot[1].Background = (Get-CachedBrush "#3B2E1E" metal)
+            $slot[1].BorderBrush = (Get-CachedBrush "#FFA500" metal)
+        }
+        if ($slot[2]) {
+            $slot[2].Text = "..."
+            $slot[2].Foreground = (Get-CachedBrush "#FFA500" metal)
+        }
     }
     if ($statusDot) {
         $statusDot.Fill = (Get-CachedBrush "#FFA500" metal)

@@ -1771,6 +1771,10 @@ if (-not $borderLimitsBadge -or -not $txtLimitsPercent) {
     Write-Error "В AntigravityGUI.ps1 не найдены элементы BorderLimitsBadge / TxtLimitsPercent!"
     exit 1
 }
+if (-not $prgLimitsWeekly -or -not $txtLimitsWeeklySummary -or -not $borderLimitsWeeklyBadge -or -not $txtLimitsWeeklyPercent) {
+    Write-Error "В AntigravityGUI.ps1 не найдены элементы недельного пула (PrgLimitsWeekly / TxtLimitsWeeklySummary / BorderLimitsWeeklyBadge / TxtLimitsWeeklyPercent)!"
+    exit 1
+}
 
 # Проверка функции Get-DailyUsageStats
 $limitsStats = Get-DailyUsageStats -modelName "gemini-3.8-flash-high" -ForceRefresh
@@ -1812,6 +1816,10 @@ if ([string]::IsNullOrWhiteSpace($txtLimitsSummary.Text)) {
 }
 if ([string]::IsNullOrWhiteSpace($txtLimitsPercent.Text)) {
     Write-Error "TxtLimitsPercent.Text пуст после Update-LimitsDisplay!"
+    exit 1
+}
+if ([string]::IsNullOrWhiteSpace($txtLimitsWeeklySummary.Text) -or [string]::IsNullOrWhiteSpace($txtLimitsWeeklyPercent.Text)) {
+    Write-Error "TxtLimitsWeeklySummary.Text или TxtLimitsWeeklyPercent.Text пуст после Update-LimitsDisplay!"
     exit 1
 }
 
@@ -2399,8 +2407,12 @@ try {
     }
 
     Update-LimitsDisplay -modelName "gemini-4-hydrogen-xhigh"
-    if (-not ($txtLimitsSummary.Text -like "5ч сброс:*") -or $txtLimitsPercent.Text -notmatch '^0[.,]4%$') {
-        Write-Error "Update-LimitsDisplay должен показывать 5ч сброс и ~0.4%, получено: summary='$($txtLimitsSummary.Text)', pct='$($txtLimitsPercent.Text)'"
+    if ([string]::IsNullOrWhiteSpace($txtLimitsSummary.Text) -or $txtLimitsPercent.Text -notmatch '^0[.,]4%$') {
+        Write-Error "Update-LimitsDisplay должен показывать 5ч остаток ~0.4% и таймер, получено: summary='$($txtLimitsSummary.Text)', pct='$($txtLimitsPercent.Text)'"
+        exit 1
+    }
+    if (-not $prgLimitsWeekly -or -not $txtLimitsWeeklySummary -or -not $txtLimitsWeeklyPercent -or [string]::IsNullOrWhiteSpace($txtLimitsWeeklySummary.Text) -or $txtLimitsWeeklyPercent.Text -ne "71%") {
+        Write-Error "Update-LimitsDisplay должен одновременно показывать недельный пул ~71%, получено: summary='$($txtLimitsWeeklySummary.Text)', pct='$($txtLimitsWeeklyPercent.Text)'"
         exit 1
     }
     if ($btnSend.IsEnabled -or $txtPromptInput.IsEnabled) {
