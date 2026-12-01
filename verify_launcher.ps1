@@ -2477,6 +2477,94 @@ try {
 }
 Write-Host "[OK] Обработка исчерпания 5-часового лимита (при живом недельном пуле) и независимость групп валидны." -ForegroundColor Green
 
+# 33. Проверка окна настроек размеров шрифтов (uiFonts, Apply-UiFontSettings, Scale-DialogXamlFonts, Show-SettingsDialog)
+Write-Host "Проверка модульной настройки размеров шрифтов (Show-SettingsDialog / Apply-UiFontSettings)..." -ForegroundColor Cyan
+if (-not $btnSettings -or -not $script:UiFontSpecs -or -not $global:UiFonts -or -not (Get-Command Apply-UiFontSettings -ErrorAction SilentlyContinue) -or -not (Get-Command Scale-DialogXamlFonts -ErrorAction SilentlyContinue) -or -not (Get-Command Show-SettingsDialog -ErrorAction SilentlyContinue)) {
+    Write-Error "Отсутствуют компоненты настройки шрифтов (BtnSettings / UiFontSpecs / Apply-UiFontSettings / Scale-DialogXamlFonts / Show-SettingsDialog)!"
+    exit 1
+}
+
+$origUiFontsTest = @{}
+foreach ($sp in $script:UiFontSpecs) { $origUiFontsTest[$sp.Key] = [double]$global:UiFonts[$sp.Key] }
+try {
+    $global:UiFonts['chat']      = 17.0
+    $global:UiFonts['prompt']    = 11.0
+    $global:UiFonts['limits']    = 16.0
+    $global:UiFonts['statusBar'] = 14.0
+    $global:UiFonts['topPanel']  = 15.0
+    $global:UiFonts['dialogs']   = 15.5
+    Apply-UiFontSettings
+
+    if ([math]::Abs($txtChatLog.FontSize - 17.0) -gt 0.05 -or [math]::Abs($txtPromptInput.FontSize - 11.0) -gt 0.05) {
+        Write-Error "Apply-UiFontSettings не применил раздельные шрифты chat/prompt: chat=$($txtChatLog.FontSize), prompt=$($txtPromptInput.FontSize)"
+        exit 1
+    }
+    if ([math]::Abs($txtLimitsSummary.FontSize - 16.0) -gt 0.05 -or [math]::Abs($txtLimitsPercent.FontSize - 16.0) -gt 0.05 -or [math]::Abs($txtLimitsWeeklyPercent.FontSize - 16.0) -gt 0.05) {
+        Write-Error "Apply-UiFontSettings не обновил виджет лимитов (ожидалось 16): summary=$($txtLimitsSummary.FontSize), pct=$($txtLimitsPercent.FontSize)"
+        exit 1
+    }
+    if ([math]::Abs($txtStatus.FontSize - 14.5) -gt 0.05 -or [math]::Abs($btnSettings.FontSize - 13.5) -gt 0.05) {
+        Write-Error "Apply-UiFontSettings не обновил статус-бар (status=$($txtStatus.FontSize), btnSettings=$($btnSettings.FontSize))"
+        exit 1
+    }
+    if ($colTopModel -and $colTopModel.Width.Value -le 195.0) {
+        Write-Error "Apply-UiFontSettings должен расширять колонки ComboBox верхней панели при росте topPanel шрифта (Width=$($colTopModel.Width.Value))"
+        exit 1
+    }
+
+    # Проверка XAML-масштабатора диалогов с дробным значением (защита InvariantCulture)
+    [xml]$sampleDlgXml = '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="400" Height="300" FontSize="13"><TextBlock FontSize="11.5" Text="Тест"/></Window>'
+    $scaledXml = Scale-DialogXamlFonts -XmlDoc $sampleDlgXml -TargetSize 15.5 -Baseline 13.0
+    if ($scaledXml.DocumentElement.GetAttribute('FontSize') -ne '15.5') {
+        Write-Error "Scale-DialogXamlFonts некорректно записал дробный FontSize: '$($scaledXml.DocumentElement.GetAttribute('FontSize'))'"
+        exit 1
+    }
+
+    # Сохранение и перезагрузка uiFonts в launcher_config.json
+    Save-LauncherConfig
+    $reloadedUiCfg = Load-LauncherConfig
+    if (-not $reloadedUiCfg.uiFonts -or [double]$reloadedUiCfg.uiFonts.limits -ne 16.0 -or [double]$reloadedUiCfg.uiFonts.prompt -ne 11.0 -or [double]$reloadedUiCfg.fontSize -ne 17.0) {
+        Write-Error "Load-LauncherConfig не сохранил/восстановил раздельные настройки uiFonts!"
+        exit 1
+    }
+
+    # Проверка Headless-инициализации модального окна настроек
+    $settingsDiag = Show-SettingsDialog -Headless
+    if (-not $settingsDiag) {
+        Write-Error "Show-SettingsDialog -Headless вернул `$null!"
+        exit 1
+    }
+    $pnlRowsDiag = $settingsDiag.FindName("PnlFontRows")
+    if (-not $pnlRowsDiag -or $pnlRowsDiag.Children.Count -ne $script:UiFontSpecs.Count) {
+        Write-Error "В окне настроек ожидалось $($script:UiFontSpecs.Count) строк настроек шрифтов, найдено: $($pnlRowsDiag.Children.Count)"
+        exit 1
+    }
+    # Проверка профиля и живого ползунка + отката при закрытии без сохранения
+    $btnLargeDiag = $settingsDiag.FindName("BtnPresetLarge")
+    if ($btnLargeDiag) {
+        $btnLargeDiag.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        if ([math]::Abs([double]$global:UiFonts['chat'] - 16.0) -gt 0.05 -or [math]::Abs($txtChatLog.FontSize - 16.0) -gt 0.05) {
+            Write-Error "Пресет 'Крупный' не обновил шрифт чата до 16pt (chat=$($global:UiFonts['chat']), ui=$($txtChatLog.FontSize))"
+            exit 1
+        }
+    }
+    $settingsDiag.Tag.RowRefs['limits'].Slider.Value = 20.0
+    if ([math]::Abs($txtLimitsPercent.FontSize - 20.0) -gt 0.05) {
+        Write-Error "Ползунок лимитов не обновил виджет в реальном времени (ожидалось 20, получено $($txtLimitsPercent.FontSize))"
+        exit 1
+    }
+    $settingsDiag.Close()
+    if ([math]::Abs([double]$global:UiFonts['limits'] - 16.0) -gt 0.05 -or [math]::Abs($txtLimitsPercent.FontSize - 16.0) -gt 0.05 -or [math]::Abs([double]$global:UiFonts['chat'] - 17.0) -gt 0.05) {
+        Write-Error "Закрытие окна настроек без сохранения не откатило изменения (limits=$($global:UiFonts['limits']), ui=$($txtLimitsPercent.FontSize), chat=$($global:UiFonts['chat']))"
+        exit 1
+    }
+} finally {
+    foreach ($sp in $script:UiFontSpecs) { $global:UiFonts[$sp.Key] = [double]$origUiFontsTest[$sp.Key] }
+    Apply-UiFontSettings
+    Save-LauncherConfig
+}
+Write-Host "[OK] Окно настроек шрифтов, независимые зоны uiFonts и сохранение конфигурации валидны." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {

@@ -254,13 +254,13 @@ if (-not (Test-Path $defaultAgyPath)) {
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*" MinWidth="40"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="105"/>
+                        <ColumnDefinition x:Name="ColTopProjects" Width="105"/>
                         <ColumnDefinition Width="6"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="195"/>
+                        <ColumnDefinition x:Name="ColTopModel" Width="195"/>
                         <ColumnDefinition Width="6"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="78"/>
+                        <ColumnDefinition x:Name="ColTopMode" Width="78"/>
                         <ColumnDefinition Width="6"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
@@ -421,7 +421,7 @@ if (-not (Test-Path $defaultAgyPath)) {
                     <Border x:Name="BorderQuoteReply" DockPanel.Dock="Top" Background="#1E2638" BorderBrush="#2D4373" BorderThickness="1,1,1,0" CornerRadius="6,6,0,0" Padding="8,5" Visibility="Collapsed">
                         <DockPanel LastChildFill="True">
                             <Button x:Name="BtnCancelQuoteReply" DockPanel.Dock="Right" Content="✕" Width="22" Height="22" FontSize="11" Background="Transparent" BorderThickness="0" Foreground="#8B949E" Cursor="Hand" ToolTip="Отменить цитирование (Esc)"/>
-                            <TextBlock DockPanel.Dock="Left" Text="💬 В ответ на:" Foreground="#58A6FF" FontWeight="SemiBold" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtQuotePrefix" DockPanel.Dock="Left" Text="💬 В ответ на:" Foreground="#58A6FF" FontWeight="SemiBold" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"/>
                             <TextBlock x:Name="TxtQuotePreview" Foreground="#C9D1D9" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontFamily="Consolas, Segoe UI"/>
                         </DockPanel>
                     </Border>
@@ -521,7 +521,7 @@ if (-not (Test-Path $defaultAgyPath)) {
                             CornerRadius="6" Padding="8,3" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,8,0"
                             ToolTip="Заполненность контекстного окна модели. Нажмите для подробного анализа.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="🧠" FontSize="14" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtContextIcon" Text="🧠" FontSize="14" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             
                             <!-- Графическая полоса прогресса (Progress Bar) -->
                             <ProgressBar x:Name="PrgContext" Template="{StaticResource ContextProgressBarTemplate}"
@@ -564,7 +564,7 @@ if (-not (Test-Path $defaultAgyPath)) {
                             </Viewbox>
 
                             <!-- 5-часовой лимит -->
-                            <TextBlock Text="5ч" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimits5hLabel" Text="5ч" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             <ProgressBar x:Name="PrgLimits" Template="{StaticResource LimitsProgressBarTemplate}"
                                          Width="42" Height="11" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
@@ -575,10 +575,10 @@ if (-not (Test-Path $defaultAgyPath)) {
                             </Border>
 
                             <!-- Разделитель пулов -->
-                            <Border Width="1" Height="18" Background="#3B434E" Margin="9,0,9,0" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderLimitsDivider" Width="1" Height="18" Background="#3B434E" Margin="9,0,9,0" VerticalAlignment="Center"/>
 
                             <!-- Недельный лимит -->
-                            <TextBlock Text="7д" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtLimits7dLabel" Text="7д" FontSize="13" FontWeight="Bold" Foreground="#C9D1D9" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             <ProgressBar x:Name="PrgLimitsWeekly" Template="{StaticResource LimitsProgressBarTemplate}"
                                          Width="42" Height="11" Minimum="0" Maximum="100" Value="0"
                                          Background="#14161C" BorderBrush="#252A34" BorderThickness="1"
@@ -596,6 +596,7 @@ if (-not (Test-Path $defaultAgyPath)) {
                     <TextBlock x:Name="TxtZoom" Text="🔍 100%" FontSize="12" Margin="0,0,10,0" ToolTip="Масштаб шрифта: 100% (13pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)" VerticalAlignment="Center" Foreground="#9EA7B3" Cursor="Hand"/>
                     <TextBlock x:Name="TxtConversationId" Text="Диалог: Новый" FontSize="12" MaxWidth="110" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#9EA7B3" Cursor="Hand" ToolTip="Нажмите, чтобы открыть менеджер разговоров"/>
                     <Button x:Name="BtnClearLog" Content="Очистить лог" Margin="0,0,6,0" Padding="6,2" FontSize="11.5" Background="#252526" BorderBrush="#3E3E42"/>
+                    <Button x:Name="BtnSettings" Content="⚙ Шрифты" Margin="0,0,6,0" Padding="6,2" FontSize="11.5" Background="#252526" BorderBrush="#3E3E42" ToolTip="Настройки размеров шрифтов интерфейса (Ctrl+,)"/>
                     <Button x:Name="BtnTheme" Content="🎨 Тема ▾" Padding="6,2" FontSize="11.5" Background="#252526" BorderBrush="#3E3E42" ToolTip="Оформление лаунчера: тёмное или игровое «Пустошь»"/>
                 </StackPanel>
             </Grid>
@@ -639,6 +640,10 @@ if (Test-Path $appIconPath) {
 }
 
 # Поиск элементов управления по именам
+$borderTopPanel         = $window.FindName("BorderTopPanel")
+$colTopProjects         = $window.FindName("ColTopProjects")
+$colTopModel            = $window.FindName("ColTopModel")
+$colTopMode             = $window.FindName("ColTopMode")
 $txtWorkspace           = $window.FindName("TxtWorkspace")
 $btnBrowseWorkspace     = $window.FindName("BtnBrowseWorkspace")
 $cmbProjects            = $window.FindName("CmbProjects")
@@ -660,6 +665,7 @@ $btnSelectionReply      = $window.FindName("BtnSelectionReply")
 $btnSelectionCopy       = $window.FindName("BtnSelectionCopy")
 $borderQuoteReply       = $window.FindName("BorderQuoteReply")
 $btnCancelQuoteReply    = $window.FindName("BtnCancelQuoteReply")
+$txtQuotePrefix         = $window.FindName("TxtQuotePrefix")
 $txtQuotePreview        = $window.FindName("TxtQuotePreview")
 $txtPromptInput         = $window.FindName("TxtPromptInput")
 $btnSend                = $window.FindName("BtnSend")
@@ -670,6 +676,7 @@ $gridStatusBar          = $window.FindName("GridStatusBar")
 $pnlStatusTelemetry     = $window.FindName("PnlStatusTelemetry")
 $pnlStatusControls      = $window.FindName("PnlStatusControls")
 $borderContextWidget    = $window.FindName("BorderContextWidget")
+$txtContextIcon         = $window.FindName("TxtContextIcon")
 $prgContext             = $window.FindName("PrgContext")
 $txtContextTokens       = $window.FindName("TxtContextTokens")
 $borderContextBadge     = $window.FindName("BorderContextBadge")
@@ -678,10 +685,13 @@ $borderLimitsWidget     = $window.FindName("BorderLimitsWidget")
 $txtLimitsIcon          = $window.FindName("TxtLimitsIcon")
 $spinnerLimits          = $window.FindName("SpinnerLimits")
 $spinnerLimitsRotate    = $window.FindName("SpinnerLimitsRotate")
+$txtLimits5hLabel       = $window.FindName("TxtLimits5hLabel")
 $prgLimits              = $window.FindName("PrgLimits")
 $txtLimitsSummary       = $window.FindName("TxtLimitsSummary")
 $borderLimitsBadge      = $window.FindName("BorderLimitsBadge")
 $txtLimitsPercent       = $window.FindName("TxtLimitsPercent")
+$borderLimitsDivider    = $window.FindName("BorderLimitsDivider")
+$txtLimits7dLabel       = $window.FindName("TxtLimits7dLabel")
 $prgLimitsWeekly        = $window.FindName("PrgLimitsWeekly")
 $txtLimitsWeeklySummary = $window.FindName("TxtLimitsWeeklySummary")
 $borderLimitsWeeklyBadge = $window.FindName("BorderLimitsWeeklyBadge")
@@ -689,6 +699,8 @@ $txtLimitsWeeklyPercent = $window.FindName("TxtLimitsWeeklyPercent")
 $txtZoom                = $window.FindName("TxtZoom")
 $txtConversationId      = $window.FindName("TxtConversationId")
 $btnClearLog            = $window.FindName("BtnClearLog")
+$btnSettings            = $window.FindName("BtnSettings")
+$btnTheme               = $window.FindName("BtnTheme")
 $borderAttachments      = $window.FindName("BorderAttachments")
 $pnlAttachmentsList     = $window.FindName("PnlAttachmentsList")
 $btnClearAttachments    = $window.FindName("BtnClearAttachments")
@@ -2574,6 +2586,34 @@ $global:MaxFontSize     = 36.0
 $global:MinWindowWidth  = 880.0
 $global:MinWindowHeight = 620.0
 
+$script:UiFontSpecs = @(
+    [ordered]@{ Key = 'chat';      Title = 'Текст чата';               Desc = 'История диалога, ответы агента, заголовки и блоки кода';       Default = 13.0; Min = 8.0;  Max = 36.0 }
+    [ordered]@{ Key = 'prompt';    Title = 'Поле ввода';               Desc = 'Область ввода запроса, панель цитаты и кнопка отправки';        Default = 13.0; Min = 9.0;  Max = 28.0 }
+    [ordered]@{ Key = 'limits';    Title = 'Лимиты и контекст';        Desc = 'Виджет квот (5ч / 7д) и шкала заполнения контекста';            Default = 14.0; Min = 9.0;  Max = 24.0 }
+    [ordered]@{ Key = 'statusBar'; Title = 'Статус-бар и кнопки';      Desc = 'Строка статуса, масштаб, ID диалога и нижние кнопки';           Default = 12.0; Min = 9.0;  Max = 20.0 }
+    [ordered]@{ Key = 'topPanel';  Title = 'Верхняя панель и вкладки'; Desc = 'Выбор папки, модели, верхние кнопки и заголовки вкладок';       Default = 13.0; Min = 9.0;  Max = 20.0 }
+    [ordered]@{ Key = 'dialogs';   Title = 'Модальные окна и списки';  Desc = 'Окна квот, контекста, списка диалогов и окно настроек';         Default = 13.0; Min = 10.0; Max = 22.0 }
+)
+
+$global:UiFonts = [ordered]@{}
+foreach ($spec in $script:UiFontSpecs) {
+    $global:UiFonts[$spec.Key] = [double]$spec.Default
+}
+
+function Get-UiFontSpec([string]$Key) {
+    foreach ($spec in $script:UiFontSpecs) {
+        if ($spec.Key -eq $Key) { return $spec }
+    }
+    return $null
+}
+
+function Clamp-UiFontValue([string]$Key, [double]$Value) {
+    $spec = Get-UiFontSpec $Key
+    if (-not $spec) { return [math]::Round($Value) }
+    $rounded = [math]::Round($Value)
+    return [double][math]::Max([double]$spec.Min, [math]::Min([double]$spec.Max, $rounded))
+}
+
 function Load-LauncherConfig {
     if (-not (Test-Path -LiteralPath $configFilePath)) { return $null }
     $cfg = Read-ConfigFile -Path $configFilePath
@@ -2597,7 +2637,13 @@ function Save-LauncherConfig {
                 $cfg[$prop.Name] = $prop.Value
             }
         }
+        $global:CurrentFontSize = [double]$global:UiFonts['chat']
         $cfg["fontSize"] = [double]$global:CurrentFontSize
+        $fontsCfg = [ordered]@{}
+        foreach ($spec in $script:UiFontSpecs) {
+            $fontsCfg[$spec.Key] = [double](Clamp-UiFontValue $spec.Key ([double]$global:UiFonts[$spec.Key]))
+        }
+        $cfg["uiFonts"] = $fontsCfg
         # Тему выбирает меню кнопки «🎨 Тема», а применяет запуск лаунчера (GameTheme.ps1)
         if ($global:LauncherThemeChosen) { $cfg["theme"] = $global:LauncherThemeChosen }
 
@@ -2676,16 +2722,29 @@ function Save-LauncherConfig {
 
 $loadedCfg = Load-LauncherConfig
 
+$legacyFontVal = $null
 if ($loadedCfg -and $loadedCfg.fontSize) {
-    $val = [double]$loadedCfg.fontSize
-    if ($val -ge $global:MinFontSize -and $val -le $global:MaxFontSize) {
-        $global:CurrentFontSize = [math]::Round($val)
-    } else {
-        $global:CurrentFontSize = $global:DefaultFontSize
+    $parsedLegacy = [double]$loadedCfg.fontSize
+    if ($parsedLegacy -ge $global:MinFontSize -and $parsedLegacy -le $global:MaxFontSize) {
+        $legacyFontVal = [math]::Round($parsedLegacy)
     }
-} else {
-    $global:CurrentFontSize = $global:DefaultFontSize
 }
+
+$loadedUiFonts = if ($loadedCfg -and $loadedCfg.PSObject.Properties['uiFonts']) { $loadedCfg.uiFonts } else { $null }
+foreach ($spec in $script:UiFontSpecs) {
+    $k = $spec.Key
+    $chosen = [double]$spec.Default
+    if ($loadedUiFonts -and $loadedUiFonts.PSObject.Properties[$k] -and $null -ne $loadedUiFonts.$k) {
+        $chosen = Clamp-UiFontValue $k ([double]$loadedUiFonts.$k)
+    } elseif ($k -eq 'chat' -and $null -ne $legacyFontVal) {
+        $chosen = Clamp-UiFontValue 'chat' $legacyFontVal
+    } elseif ($k -eq 'prompt' -and $null -ne $legacyFontVal) {
+        $chosen = Clamp-UiFontValue 'prompt' $legacyFontVal
+    }
+    $global:UiFonts[$k] = $chosen
+}
+$global:CurrentFontSize = [double]$global:UiFonts['chat']
+$script:AppliedChatFontSize = [double]$global:UiFonts['chat']
 
 # Восстановление размеров и состояния окна
 if ($loadedCfg) {
@@ -2741,68 +2800,267 @@ function Update-StatusBarLayout {
 function Update-ZoomDisplay {
     $pct = [math]::Round(($global:CurrentFontSize / $global:DefaultFontSize) * 100)
     $txtZoom.Text = "🔍 $pct%"
-    $txtZoom.ToolTip = "Масштаб шрифта: $pct% ($($global:CurrentFontSize)pt). Зажмите Ctrl + колесико мыши (или Ctrl+0 / клик для сброса)"
+    $txtZoom.ToolTip = "Масштаб шрифта чата: $pct% ($($global:CurrentFontSize)pt). Ctrl+Колесо или Ctrl+0 для сброса | Все шрифты: ⚙ Шрифты"
     Update-StatusBarLayout
+}
+
+function Shift-InlineFontSizeRecursive($Inlines, [double]$Delta) {
+    if (-not $Inlines -or [math]::Abs($Delta) -lt 0.05) { return }
+    $fsProp = [System.Windows.Documents.TextElement]::FontSizeProperty
+    $unset = [System.Windows.DependencyProperty]::UnsetValue
+    foreach ($inl in $Inlines) {
+        if (-not $inl) { continue }
+        $localFs = $inl.ReadLocalValue($fsProp)
+        if ($localFs -ne $unset -and [double]$localFs -gt 2.0) {
+            $inl.FontSize = [math]::Max(8.0, [math]::Min(44.0, [double]$localFs + $Delta))
+        }
+        if ($inl -is [System.Windows.Documents.Span] -and $inl.Inlines) {
+            Shift-InlineFontSizeRecursive $inl.Inlines $Delta
+        }
+    }
+}
+
+function Shift-VisualFontSizeRecursive($Node, [double]$Delta) {
+    if (-not $Node -or [math]::Abs($Delta) -lt 0.05) { return }
+    $fsProp = [System.Windows.Documents.TextElement]::FontSizeProperty
+    $unset = [System.Windows.DependencyProperty]::UnsetValue
+    if ($Node -is [System.Windows.DependencyObject]) {
+        $localFs = $Node.ReadLocalValue($fsProp)
+        if ($localFs -ne $unset -and [double]$localFs -gt 2.0) {
+            $Node.FontSize = [math]::Max(8.0, [math]::Min(44.0, [double]$localFs + $Delta))
+        }
+        if ($Node -is [System.Windows.Controls.TextBlock]) {
+            $lhProp = [System.Windows.Controls.TextBlock]::LineHeightProperty
+            $localLh = $Node.ReadLocalValue($lhProp)
+            if ($localLh -ne $unset -and -not [double]::IsNaN([double]$localLh) -and [double]$localLh -gt 2.0) {
+                $Node.LineHeight = [math]::Max(16.0, [math]::Round([double]$localLh + $Delta * 1.4))
+            }
+        }
+        foreach ($child in [System.Windows.LogicalTreeHelper]::GetChildren($Node)) {
+            if ($child -is [System.Windows.DependencyObject]) {
+                Shift-VisualFontSizeRecursive $child $Delta
+            }
+        }
+    }
+}
+
+function Update-FlowDocumentBlocksFontSize($Blocks, [double]$Delta) {
+    if (-not $Blocks -or [math]::Abs($Delta) -lt 0.05) { return }
+    $fsProp = [System.Windows.Documents.TextElement]::FontSizeProperty
+    $lhProp = [System.Windows.Documents.Block]::LineHeightProperty
+    $unset = [System.Windows.DependencyProperty]::UnsetValue
+    foreach ($blk in $Blocks) {
+        if ($blk -is [System.Windows.Documents.Paragraph]) {
+            $localFs = $blk.ReadLocalValue($fsProp)
+            if ($localFs -ne $unset -and [double]$localFs -gt 2.0) {
+                $blk.FontSize = [math]::Max(8.0, [math]::Min(46.0, [double]$localFs + $Delta))
+            }
+            $localLh = $blk.ReadLocalValue($lhProp)
+            if ($localLh -ne $unset -and -not [double]::IsNaN([double]$localLh) -and [double]$localLh -gt 2.0) {
+                $blk.LineHeight = [math]::Max(16.0, [math]::Round([double]$localLh + $Delta * 1.4))
+            }
+            if ($blk.Inlines) {
+                Shift-InlineFontSizeRecursive $blk.Inlines $Delta
+            }
+        } elseif ($blk -is [System.Windows.Documents.List]) {
+            foreach ($li in $blk.ListItems) {
+                if ($li.Blocks) { Update-FlowDocumentBlocksFontSize $li.Blocks $Delta }
+            }
+        } elseif ($blk -is [System.Windows.Documents.BlockUIContainer] -and $blk.Child) {
+            Shift-VisualFontSizeRecursive $blk.Child $Delta
+        }
+    }
+}
+
+function Apply-UiFontSettings {
+    param(
+        [string[]]$Zones = @('chat', 'prompt', 'limits', 'statusBar', 'topPanel', 'dialogs')
+    )
+    foreach ($zone in $Zones) {
+        $s = Clamp-UiFontValue $zone ([double]$global:UiFonts[$zone])
+        $global:UiFonts[$zone] = $s
+
+        switch ($zone) {
+            'chat' {
+                $delta = $s - [double]$script:AppliedChatFontSize
+                $global:CurrentFontSize = $s
+                if ($txtChatLog) { $txtChatLog.FontSize = $s }
+                $calcLineHeight = [math]::Round([math]::Max(20.0, $s * 1.55))
+
+                $seenDocs = [System.Collections.Generic.HashSet[object]]::new()
+                if ($txtChatLog -and $txtChatLog.Document -and $seenDocs.Add($txtChatLog.Document)) {
+                    $txtChatLog.Document.LineHeight = $calcLineHeight
+                    $txtChatLog.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+                    if ([math]::Abs($delta) -ge 0.05) {
+                        Update-FlowDocumentBlocksFontSize $txtChatLog.Document.Blocks $delta
+                    }
+                }
+                if ($global:TabsList) {
+                    foreach ($t in $global:TabsList) {
+                        if ($t.Document -and $seenDocs.Add($t.Document)) {
+                            $t.Document.LineHeight = $calcLineHeight
+                            $t.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+                            if ([math]::Abs($delta) -ge 0.05) {
+                                Update-FlowDocumentBlocksFontSize $t.Document.Blocks $delta
+                            }
+                        }
+                    }
+                }
+                $script:AppliedChatFontSize = $s
+                if ($txtZoom) { Update-ZoomDisplay }
+            }
+            'prompt' {
+                if ($txtPromptInput) {
+                    $txtPromptInput.FontSize = $s
+                    $txtPromptInput.Height = [math]::Max(85.0, [math]::Min(125.0, [math]::Round(85.0 + [math]::Max(0.0, ($s - 13.0)) * 3.5)))
+                }
+                $quoteFs = [math]::Max(10.0, [math]::Min(18.0, $s - 2.0))
+                if ($txtQuotePrefix)      { $txtQuotePrefix.FontSize = $quoteFs }
+                if ($txtQuotePreview)     { $txtQuotePreview.FontSize = $quoteFs }
+                if ($btnCancelQuoteReply) { $btnCancelQuoteReply.FontSize = $quoteFs }
+                if ($btnSend)             { $btnSend.FontSize = [math]::Max(11.0, [math]::Min(16.0, $s)) }
+                $actFs = [math]::Max(10.0, [math]::Min(13.5, $s - 1.5))
+                if ($btnAttachImage)  { $btnAttachImage.FontSize = $actFs }
+                if ($btnAttachFolder) { $btnAttachFolder.FontSize = $actFs }
+                if ($btnStop)         { $btnStop.FontSize = $actFs }
+            }
+            'limits' {
+                $barH = [math]::Round([math]::Max(8.0, $s * 0.78))
+                $limBarW = [math]::Round([math]::Max(26.0, $s * 3.0))
+                $ctxBarW = [math]::Round([math]::Max(30.0, $s * 3.43))
+                $ctxFs = [math]::Max(9.0, $s - 0.5)
+                $lblFs = [math]::Max(9.0, $s - 1.0)
+
+                if ($txtLimitsSummary)       { $txtLimitsSummary.FontSize = $s }
+                if ($txtLimitsPercent)       { $txtLimitsPercent.FontSize = $s }
+                if ($txtLimitsWeeklySummary) { $txtLimitsWeeklySummary.FontSize = $s }
+                if ($txtLimitsWeeklyPercent) { $txtLimitsWeeklyPercent.FontSize = $s }
+                if ($txtLimits5hLabel)       { $txtLimits5hLabel.FontSize = $lblFs }
+                if ($txtLimits7dLabel)       { $txtLimits7dLabel.FontSize = $lblFs }
+                if ($txtLimitsIcon)          { $txtLimitsIcon.FontSize = $s + 0.5 }
+                if ($spinnerLimits) {
+                    $spSize = [math]::Round([math]::Max(11.0, $s + 1.0))
+                    $spinnerLimits.Width = $spSize
+                    $spinnerLimits.Height = $spSize
+                }
+                if ($prgLimits)       { $prgLimits.Width = $limBarW; $prgLimits.Height = $barH }
+                if ($prgLimitsWeekly) { $prgLimitsWeekly.Width = $limBarW; $prgLimitsWeekly.Height = $barH }
+                if ($borderLimitsDivider) { $borderLimitsDivider.Height = [math]::Round([math]::Max(12.0, $s + 4.0)) }
+
+                if ($txtContextIcon)    { $txtContextIcon.FontSize = $s }
+                if ($txtContextTokens)  { $txtContextTokens.FontSize = $ctxFs }
+                if ($txtContextPercent) { $txtContextPercent.FontSize = $ctxFs }
+                if ($prgContext)        { $prgContext.Width = $ctxBarW; $prgContext.Height = $barH }
+                Update-StatusBarLayout
+            }
+            'statusBar' {
+                $btnFs = [math]::Max(9.5, $s - 0.5)
+                if ($txtStatus)         { $txtStatus.FontSize = $s + 0.5 }
+                if ($txtZoom)           { $txtZoom.FontSize = $s }
+                if ($txtConversationId) {
+                    $txtConversationId.FontSize = $s
+                    $txtConversationId.MaxWidth = [math]::Round([math]::Max(95.0, $s * 9.2))
+                }
+                if ($btnClearLog) { $btnClearLog.FontSize = $btnFs }
+                if ($btnSettings) { $btnSettings.FontSize = $btnFs }
+                if ($btnTheme)    { $btnTheme.FontSize = $btnFs }
+                Update-StatusBarLayout
+            }
+            'topPanel' {
+                if ($borderTopPanel) {
+                    $borderTopPanel.SetValue([System.Windows.Documents.TextElement]::FontSizeProperty, $s)
+                }
+                $scale = [math]::Max(1.0, $s / 13.0)
+                if ($colTopProjects) { $colTopProjects.Width = [System.Windows.GridLength]::new([math]::Round(105.0 * $scale)) }
+                if ($colTopModel)    { $colTopModel.Width    = [System.Windows.GridLength]::new([math]::Round(195.0 * $scale)) }
+                if ($colTopMode)     { $colTopMode.Width     = [System.Windows.GridLength]::new([math]::Round(78.0 * $scale)) }
+
+                $tabTitleFs = [math]::Max(9.0, $s - 1.0)
+                $tabMaxW = [math]::Round([math]::Max(130.0, 160.0 * $scale))
+                if ($btnNewTab) {
+                    $btnNewTab.FontSize = [math]::Max(9.0, $s - 2.0)
+                    $btnNewTab.Height = [math]::Round([math]::Max(24.0, $s + 15.0))
+                }
+                if ($global:TabsList) {
+                    foreach ($t in $global:TabsList) {
+                        if ($t.HeaderTitle) {
+                            $t.HeaderTitle.FontSize = $tabTitleFs
+                            $t.HeaderTitle.MaxWidth = $tabMaxW
+                        }
+                    }
+                }
+            }
+            'dialogs' {
+                # Применяется при открытии диалогов через Scale-DialogXamlFonts
+            }
+        }
+    }
+}
+
+function Scale-DialogXamlFonts {
+    param(
+        [Parameter(Mandatory=$true)][xml]$XmlDoc,
+        [double]$TargetSize = -1.0,
+        [double]$Baseline = 13.0
+    )
+    $target = if ($TargetSize -gt 0) { [double]$TargetSize } elseif ($global:UiFonts -and $global:UiFonts['dialogs']) { [double]$global:UiFonts['dialogs'] } else { $Baseline }
+    $delta = $target - $Baseline
+    if ([math]::Abs($delta) -lt 0.05) { return $XmlDoc }
+
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $root = $XmlDoc.DocumentElement
+    if (-not $root) { return $XmlDoc }
+
+    # Масштабируем все явные FontSize в разметке диалога (включая корневой Window)
+    foreach ($node in @($XmlDoc.SelectNodes('//*[@FontSize]'))) {
+        $raw = $node.GetAttribute('FontSize')
+        $num = 0.0
+        if ([double]::TryParse($raw, [System.Globalization.NumberStyles]::Float, $inv, [ref]$num)) {
+            $scaled = [math]::Max(9.0, [math]::Min(34.0, $num + $delta))
+            $node.SetAttribute('FontSize', $scaled.ToString('0.##', $inv))
+        }
+    }
+    if (-not $root.HasAttribute('FontSize')) {
+        $root.SetAttribute('FontSize', $target.ToString('0.##', $inv))
+    }
+
+    # Пропорционально расширяем габариты окна при росте шрифта (в пределах рабочей области экрана)
+    if ($delta -gt 0.0) {
+        $sizeScale = 1.0 + ($delta / $Baseline) * 0.55
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        foreach ($dimSpec in @(@('Width', [double]$wa.Width * 0.92), @('Height', [double]$wa.Height * 0.92))) {
+            $attrName = $dimSpec[0]
+            $maxDim = $dimSpec[1]
+            if ($root.HasAttribute($attrName)) {
+                $dVal = 0.0
+                if ([double]::TryParse($root.GetAttribute($attrName), [System.Globalization.NumberStyles]::Float, $inv, [ref]$dVal)) {
+                    $newDim = [math]::Min($maxDim, [math]::Round($dVal * $sizeScale))
+                    $root.SetAttribute($attrName, $newDim.ToString('0', $inv))
+                }
+            }
+        }
+    }
+    return $XmlDoc
 }
 
 function Set-AppZoom {
     param([double]$deltaSize)
-    $newSize = [math]::Round($global:CurrentFontSize + $deltaSize)
-    if ($newSize -lt $global:MinFontSize) { $newSize = $global:MinFontSize }
-    if ($newSize -gt $global:MaxFontSize) { $newSize = $global:MaxFontSize }
-
-    if ($newSize -ne $global:CurrentFontSize) {
-        $global:CurrentFontSize = $newSize
-        $txtChatLog.FontSize = $global:CurrentFontSize
-        $txtPromptInput.FontSize = $global:CurrentFontSize
-        $calcLineHeight = [math]::Round([math]::Max(20.0, $global:CurrentFontSize * 1.55))
-        if ($txtChatLog.Document) {
-            $txtChatLog.Document.LineHeight = $calcLineHeight
-            $txtChatLog.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-        }
-        if ($global:TabsList) {
-            foreach ($t in $global:TabsList) {
-                if ($t.Document) {
-                    $t.Document.LineHeight = $calcLineHeight
-                    $t.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-                }
-            }
-        }
-        Update-ZoomDisplay
+    $newSize = Clamp-UiFontValue 'chat' ([double]$global:UiFonts['chat'] + $deltaSize)
+    if ($newSize -ne [double]$global:UiFonts['chat']) {
+        $global:UiFonts['chat'] = $newSize
+        Apply-UiFontSettings -Zones @('chat')
         Save-LauncherConfig
     }
 }
 
 function Reset-AppZoom {
-    $global:CurrentFontSize = $global:DefaultFontSize
-    $txtChatLog.FontSize = $global:DefaultFontSize
-    $txtPromptInput.FontSize = $global:DefaultFontSize
-    $calcLineHeight = [math]::Round([math]::Max(20.0, $global:DefaultFontSize * 1.55))
-    if ($txtChatLog.Document) {
-        $txtChatLog.Document.LineHeight = $calcLineHeight
-        $txtChatLog.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-    }
-    if ($global:TabsList) {
-        foreach ($t in $global:TabsList) {
-            if ($t.Document) {
-                $t.Document.LineHeight = $calcLineHeight
-                $t.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-            }
-        }
-    }
-    Update-ZoomDisplay
+    $global:UiFonts['chat'] = [double]$global:DefaultFontSize
+    Apply-UiFontSettings -Zones @('chat')
     Save-LauncherConfig
 }
 
-# Применение сохраненного шрифта при старте
-$txtChatLog.FontSize = $global:CurrentFontSize
-$txtPromptInput.FontSize = $global:CurrentFontSize
-$initialLineHeight = [math]::Round([math]::Max(20.0, $global:CurrentFontSize * 1.55))
-if ($txtChatLog.Document) {
-    $txtChatLog.Document.LineHeight = $initialLineHeight
-    $txtChatLog.Document.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-}
-Update-ZoomDisplay
+# Применение сохраненных шрифтов ко всем зонам при старте
+Apply-UiFontSettings
 
 # --- Инициализация списков и значений по умолчанию ---
 # --- Корневая папка проектов ---
@@ -5991,7 +6249,7 @@ function Show-ContextDetailsDialog {
 "@
 
     try {
-        $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml ([xml]$dialogXaml) 'paper'))
+        $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml (Scale-DialogXamlFonts ([xml]$dialogXaml)) 'paper'))
         $diag = [System.Windows.Markup.XamlReader]::Load($sReader)
         try {
             if ($OwnerWindow -and $OwnerWindow.IsVisible) {
@@ -7247,7 +7505,7 @@ function Show-UsageLimitsDialog {
 </Window>
 "@
 
-        $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml ([xml]$dialogXaml) 'paper'))
+        $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml (Scale-DialogXamlFonts ([xml]$dialogXaml)) 'paper'))
         $diag = [System.Windows.Markup.XamlReader]::Load($sReader)
         try {
             if ($OwnerWindow -and $OwnerWindow.IsVisible) {
@@ -8563,7 +8821,7 @@ function Show-RenameDialog {
 </Window>
 "@
 
-    $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml ([xml]$dialogXaml) 'paper'))
+    $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml (Scale-DialogXamlFonts ([xml]$dialogXaml)) 'paper'))
     $diag = [System.Windows.Markup.XamlReader]::Load($sReader)
     if ($OwnerWindow) {
         $diag.Owner = $OwnerWindow
@@ -8805,7 +9063,7 @@ function Show-ConversationSelectorWindow {
 </Window>
 "@
 
-    $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml ([xml]$selectorXaml) 'paper'))
+    $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml (Scale-DialogXamlFonts ([xml]$selectorXaml)) 'paper'))
     $dlg = [System.Windows.Markup.XamlReader]::Load($sReader)
     $dlg.Owner = $window
     if ($window.Icon) {
@@ -9285,9 +9543,10 @@ function Create-TabHeaderUI($tab) {
     $closeBtn.Cursor = [System.Windows.Input.Cursors]::Hand
     $closeBtn.ToolTip = "Закрыть вкладку (Ctrl+W)"
 
+    $tpFontSize = if ($global:UiFonts -and $global:UiFonts['topPanel']) { [double]$global:UiFonts['topPanel'] } else { 13.0 }
     $closeTxt = [System.Windows.Controls.TextBlock]::new()
     $closeTxt.Text = "✖"
-    $closeTxt.FontSize = 10
+    $closeTxt.FontSize = [math]::Max(8.5, $tpFontSize - 3.0)
     $closeTxt.Foreground = (Get-CachedBrush "#888888" metal)
     $closeTxt.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
     $closeTxt.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
@@ -9326,10 +9585,10 @@ function Create-TabHeaderUI($tab) {
     # 3. Заголовок вкладки
     $titleBlock = [System.Windows.Controls.TextBlock]::new()
     $titleBlock.Text = $targetTab.Title
-    $titleBlock.FontSize = 12
+    $titleBlock.FontSize = [math]::Max(9.0, $tpFontSize - 1.0)
     $titleBlock.Foreground = (Get-CachedBrush "#CCCCCC" metal)
     $titleBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-    $titleBlock.MaxWidth = 160
+    $titleBlock.MaxWidth = [math]::Round([math]::Max(130.0, 160.0 * [math]::Max(1.0, $tpFontSize / 13.0)))
     $titleBlock.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
     $dock.Children.Add($titleBlock) | Out-Null
 
@@ -10648,9 +10907,361 @@ $btnSwitchAccount.Add_Click({
 })
 Update-AccountButtonText
 
+# --- Окно настроек размеров шрифтов интерфейса ---
+function Show-SettingsDialog {
+    param(
+        $OwnerWindow = $null,
+        [switch]$Headless
+    )
+
+    $origFonts = [ordered]@{}
+    foreach ($spec in $script:UiFontSpecs) {
+        $origFonts[$spec.Key] = [double]$global:UiFonts[$spec.Key]
+    }
+
+    $dlgBase = [double]$global:UiFonts['dialogs']
+    $settingsXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="⚙ Настройки размеров шрифтов"
+        Height="680" Width="710" MinHeight="480" MinWidth="560"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize"
+        Background="#181A20" Foreground="#F1F1F1"
+        FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#252B36"/>
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+            <Setter Property="BorderBrush" Value="#343D4D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Шапка -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="⚙ Настройки размеров шрифтов" FontSize="16" FontWeight="Bold" Foreground="#FFFFFF"/>
+            <TextBlock Text="Изменения сразу применяются к интерфейсу лаунчера. «Отмена» вернёт исходные значения."
+                       FontSize="11.5" Foreground="#9EA7B3" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <!-- Быстрые профили -->
+        <Border Grid.Row="1" Background="#1D222B" BorderBrush="#2D3545" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="Профили:" FontSize="12" FontWeight="SemiBold" Foreground="#C9D1D9" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="BtnPresetCompact"  Content="Компактный"  Padding="10,4" Margin="0,0,6,0" FontSize="11.5"/>
+                    <Button x:Name="BtnPresetDefault"  Content="Стандарт"    Padding="10,4" Margin="0,0,6,0" FontSize="11.5"/>
+                    <Button x:Name="BtnPresetLarge"    Content="Крупный"     Padding="10,4" Margin="0,0,6,0" FontSize="11.5"/>
+                    <Button x:Name="BtnPresetMax"      Content="Максимальный" Padding="10,4" FontSize="11.5"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Список зон шрифтов -->
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,0,12" Padding="0,0,4,0">
+            <StackPanel x:Name="PnlFontRows"/>
+        </ScrollViewer>
+
+        <!-- Нижняя панель кнопок -->
+        <DockPanel Grid.Row="3">
+            <Button x:Name="BtnResetAllFonts" DockPanel.Dock="Left" Content="↺ Сбросить все" Padding="12,6" FontSize="12" Background="#252526" BorderBrush="#3E3E42" Foreground="#D4D4D4"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="BtnSaveFonts" Content="✔ Сохранить" IsDefault="True" Padding="16,6" Margin="0,0,8,0" FontSize="12.5" FontWeight="Bold" Background="#0E639C" BorderBrush="#1177BB" Foreground="#FFFFFF"/>
+                <Button x:Name="BtnCancelFonts" Content="Отмена" IsCancel="True" Padding="14,6" FontSize="12.5" Background="#2D2D30" BorderBrush="#3E3E42" Foreground="#E6EDF3"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
+"@
+
+    $sReader = [System.Xml.XmlNodeReader]::new((Convert-ThemeXaml (Scale-DialogXamlFonts ([xml]$settingsXaml) $dlgBase) 'paper'))
+    $diag = [System.Windows.Markup.XamlReader]::Load($sReader)
+    try {
+        if ($OwnerWindow -and $OwnerWindow.IsVisible) {
+            $diag.Owner = $OwnerWindow
+        } elseif ($window -and $window.IsVisible) {
+            $diag.Owner = $window
+        }
+    } catch {}
+    if ($window -and $window.Icon) {
+        $diag.Icon = $window.Icon
+    }
+
+    $pnlRows       = $diag.FindName("PnlFontRows")
+    $btnCompact    = $diag.FindName("BtnPresetCompact")
+    $btnDefault    = $diag.FindName("BtnPresetDefault")
+    $btnLarge      = $diag.FindName("BtnPresetLarge")
+    $btnMax        = $diag.FindName("BtnPresetMax")
+    $btnResetAll   = $diag.FindName("BtnResetAllFonts")
+    $btnSaveFonts  = $diag.FindName("BtnSaveFonts")
+    $btnCancel     = $diag.FindName("BtnCancelFonts")
+
+    $rowRefs = [ordered]@{}
+    $dlgState = [pscustomobject]@{
+        Diag           = $diag
+        Specs          = $script:UiFontSpecs
+        OrigFonts      = $origFonts
+        RowRefs        = $rowRefs
+        SuppressSlider = $false
+        Saved          = $false
+        UpdateVisual   = $null
+        ApplyPreset    = $null
+    }
+    $diag.Tag = $dlgState
+    $dlgDelta = $dlgBase - 13.0
+    $titleFs = [math]::Max(10.5, [math]::Min(22.0, 13.0 + $dlgDelta))
+    $descFs  = [math]::Max(9.5,  [math]::Min(19.0, 11.5 + $dlgDelta))
+    $badgeFs = [math]::Max(10.5, [math]::Min(22.0, 13.0 + $dlgDelta))
+
+    $UpdateRowVisual = {
+        param([string]$Key, [double]$Val)
+        $r = $dlgState.RowRefs[$Key]
+        if (-not $r) { return }
+        $rounded = Clamp-UiFontValue $Key $Val
+        $r.ValText.Text = "$([int]$rounded) pt"
+        $isDefault = ([math]::Abs($rounded - [double]$r.Spec.Default) -lt 0.05)
+        $clrHex = if ($isDefault) { "#4EC9B0" } else { "#58A6FF" }
+        $r.ValText.Foreground = (Get-CachedBrush $clrHex paper)
+        if ($Key -eq 'dialogs' -and $r.HintText) {
+            $r.HintText.Text = "по умолч.: $([int]$r.Spec.Default) pt • размер применится к новым диалогам"
+        }
+    }.GetNewClosure()
+    $dlgState.UpdateVisual = $UpdateRowVisual
+
+    foreach ($spec in $script:UiFontSpecs) {
+        $k = $spec.Key
+        $curVal = Clamp-UiFontValue $k ([double]$global:UiFonts[$k])
+
+        $card = [System.Windows.Controls.Border]::new()
+        $card.Background = (Get-CachedBrush "#1F242D" paper)
+        $card.BorderBrush = (Get-CachedBrush "#2D3545" paper)
+        $card.BorderThickness = [System.Windows.Thickness]::new(1)
+        $card.CornerRadius = (New-ThemeCorner 6)
+        $card.Padding = [System.Windows.Thickness]::new(11, 7, 11, 7)
+        $card.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+
+        $grid = [System.Windows.Controls.Grid]::new()
+        $cLeft = [System.Windows.Controls.ColumnDefinition]::new()
+        $cLeft.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+        $cRight = [System.Windows.Controls.ColumnDefinition]::new()
+        $cRight.Width = [System.Windows.GridLength]::Auto
+        [void]$grid.ColumnDefinitions.Add($cLeft)
+        [void]$grid.ColumnDefinitions.Add($cRight)
+
+        $leftSp = [System.Windows.Controls.StackPanel]::new()
+        $leftSp.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $leftSp.Margin = [System.Windows.Thickness]::new(0, 0, 14, 0)
+
+        $titlePanel = [System.Windows.Controls.WrapPanel]::new()
+        $tbTitle = [System.Windows.Controls.TextBlock]::new()
+        $tbTitle.Text = $spec.Title
+        $tbTitle.FontSize = $titleFs
+        $tbTitle.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $tbTitle.Foreground = (Get-CachedBrush "#F0F6FC" paper)
+        $tbTitle.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+        [void]$titlePanel.Children.Add($tbTitle)
+
+        $tbDef = [System.Windows.Controls.TextBlock]::new()
+        $tbDef.Text = if ($k -eq 'dialogs') { "по умолч.: $([int]$spec.Default) pt • размер применится к новым диалогам" } else { "по умолч.: $([int]$spec.Default) pt" }
+        $tbDef.FontSize = [math]::Max(9.0, $descFs - 0.5)
+        $tbDef.Foreground = (Get-CachedBrush "#7D8590" paper)
+        $tbDef.VerticalAlignment = [System.Windows.VerticalAlignment]::Bottom
+        [void]$titlePanel.Children.Add($tbDef)
+        [void]$leftSp.Children.Add($titlePanel)
+
+        $tbDesc = [System.Windows.Controls.TextBlock]::new()
+        $tbDesc.Text = $spec.Desc
+        $tbDesc.FontSize = $descFs
+        $tbDesc.Foreground = (Get-CachedBrush "#9EA7B3" paper)
+        $tbDesc.TextWrapping = [System.Windows.TextWrapping]::Wrap
+        $tbDesc.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
+        [void]$leftSp.Children.Add($tbDesc)
+
+        [System.Windows.Controls.Grid]::SetColumn($leftSp, 0)
+        [void]$grid.Children.Add($leftSp)
+
+        $rightSp = [System.Windows.Controls.StackPanel]::new()
+        $rightSp.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $rightSp.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+
+        $btnMinus = [System.Windows.Controls.Button]::new()
+        $btnMinus.Content = "−"
+        $btnMinus.Width = 28
+        $btnMinus.Height = 28
+        $btnMinus.FontSize = 14
+        $btnMinus.FontWeight = [System.Windows.FontWeights]::Bold
+        $btnMinus.Padding = [System.Windows.Thickness]::new(0)
+        $btnMinus.Tag = $k
+
+        $slider = [System.Windows.Controls.Slider]::new()
+        $slider.Width = 140
+        $slider.Minimum = [double]$spec.Min
+        $slider.Maximum = [double]$spec.Max
+        $slider.Value = $curVal
+        $slider.TickFrequency = 1.0
+        $slider.IsSnapToTickEnabled = $true
+        $slider.IsMoveToPointEnabled = $true
+        $slider.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $slider.Margin = [System.Windows.Thickness]::new(6, 0, 6, 0)
+        $slider.Tag = $k
+
+        $btnPlus = [System.Windows.Controls.Button]::new()
+        $btnPlus.Content = "+"
+        $btnPlus.Width = 28
+        $btnPlus.Height = 28
+        $btnPlus.FontSize = 14
+        $btnPlus.FontWeight = [System.Windows.FontWeights]::Bold
+        $btnPlus.Padding = [System.Windows.Thickness]::new(0)
+        $btnPlus.Tag = $k
+
+        $valBadge = [System.Windows.Controls.Border]::new()
+        $valBadge.Background = (Get-CachedBrush "#141820" paper)
+        $valBadge.BorderBrush = (Get-CachedBrush "#2D3545" paper)
+        $valBadge.BorderThickness = [System.Windows.Thickness]::new(1)
+        $valBadge.CornerRadius = (New-ThemeCorner 4)
+        $valBadge.Padding = [System.Windows.Thickness]::new(6, 3, 6, 3)
+        $valBadge.MinWidth = 56
+        $valBadge.Margin = [System.Windows.Thickness]::new(8, 0, 6, 0)
+        $valBadge.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+
+        $tbVal = [System.Windows.Controls.TextBlock]::new()
+        $tbVal.Text = "$([int]$curVal) pt"
+        $tbVal.FontSize = $badgeFs
+        $tbVal.FontWeight = [System.Windows.FontWeights]::Bold
+        $tbVal.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+        $valBadge.Child = $tbVal
+
+        $btnRowReset = [System.Windows.Controls.Button]::new()
+        $btnRowReset.Content = "↺"
+        $btnRowReset.Width = 28
+        $btnRowReset.Height = 28
+        $btnRowReset.FontSize = 13
+        $btnRowReset.Padding = [System.Windows.Thickness]::new(0)
+        $btnRowReset.ToolTip = "Сбросить «$($spec.Title)» на $([int]$spec.Default) pt"
+        $btnRowReset.Tag = $k
+
+        [void]$rightSp.Children.Add($btnMinus)
+        [void]$rightSp.Children.Add($slider)
+        [void]$rightSp.Children.Add($btnPlus)
+        [void]$rightSp.Children.Add($valBadge)
+        [void]$rightSp.Children.Add($btnRowReset)
+
+        [System.Windows.Controls.Grid]::SetColumn($rightSp, 1)
+        [void]$grid.Children.Add($rightSp)
+        $card.Child = $grid
+        [void]$pnlRows.Children.Add($card)
+
+        $rowRefs[$k] = [pscustomobject]@{
+            Spec     = $spec
+            Slider   = $slider
+            ValText  = $tbVal
+            HintText = $tbDef
+        }
+        & $UpdateRowVisual $k $curVal
+
+        $slider.Add_ValueChanged({
+            param($s, $ev)
+            if ($dlgState.SuppressSlider) { return }
+            $zoneKey = [string]$s.Tag
+            $val = Clamp-UiFontValue $zoneKey ([double]$ev.NewValue)
+            $global:UiFonts[$zoneKey] = $val
+            & $dlgState.UpdateVisual $zoneKey $val
+            Apply-UiFontSettings -Zones @($zoneKey)
+        }.GetNewClosure())
+
+        $btnMinus.Add_Click({
+            param($s, $ev)
+            $zoneKey = [string]$s.Tag
+            $r = $dlgState.RowRefs[$zoneKey]
+            $nextVal = Clamp-UiFontValue $zoneKey ($r.Slider.Value - 1.0)
+            $r.Slider.Value = $nextVal
+        }.GetNewClosure())
+
+        $btnPlus.Add_Click({
+            param($s, $ev)
+            $zoneKey = [string]$s.Tag
+            $r = $dlgState.RowRefs[$zoneKey]
+            $nextVal = Clamp-UiFontValue $zoneKey ($r.Slider.Value + 1.0)
+            $r.Slider.Value = $nextVal
+        }.GetNewClosure())
+
+        $btnRowReset.Add_Click({
+            param($s, $ev)
+            $zoneKey = [string]$s.Tag
+            $r = $dlgState.RowRefs[$zoneKey]
+            $r.Slider.Value = [double]$r.Spec.Default
+        }.GetNewClosure())
+    }
+
+    $ApplyPresetMap = {
+        param([hashtable]$Preset)
+        $dlgState.SuppressSlider = $true
+        try {
+            foreach ($spec in $dlgState.Specs) {
+                $zk = $spec.Key
+                $targetVal = if ($Preset.ContainsKey($zk)) { Clamp-UiFontValue $zk ([double]$Preset[$zk]) } else { [double]$spec.Default }
+                $global:UiFonts[$zk] = $targetVal
+                $dlgState.RowRefs[$zk].Slider.Value = $targetVal
+                & $dlgState.UpdateVisual $zk $targetVal
+            }
+        } finally {
+            $dlgState.SuppressSlider = $false
+        }
+        Apply-UiFontSettings
+    }.GetNewClosure()
+    $dlgState.ApplyPreset = $ApplyPresetMap
+
+    $btnCompact.Add_Click({ & $dlgState.ApplyPreset @{ chat = 11; prompt = 11; limits = 12; statusBar = 10; topPanel = 11; dialogs = 11 } }.GetNewClosure())
+    $btnDefault.Add_Click({ & $dlgState.ApplyPreset @{ chat = 13; prompt = 13; limits = 14; statusBar = 12; topPanel = 13; dialogs = 13 } }.GetNewClosure())
+    $btnLarge.Add_Click({   & $dlgState.ApplyPreset @{ chat = 16; prompt = 15; limits = 16; statusBar = 14; topPanel = 15; dialogs = 15 } }.GetNewClosure())
+    $btnMax.Add_Click({     & $dlgState.ApplyPreset @{ chat = 20; prompt = 17; limits = 18; statusBar = 15; topPanel = 16; dialogs = 16 } }.GetNewClosure())
+    $btnResetAll.Add_Click({ & $dlgState.ApplyPreset @{} }.GetNewClosure())
+
+    $btnSaveFonts.Add_Click({
+        $dlgState.Saved = $true
+        Save-LauncherConfig
+        try { $dlgState.Diag.DialogResult = $true } catch {}
+        $dlgState.Diag.Close()
+    }.GetNewClosure())
+
+    $btnCancel.Add_Click({
+        try { $dlgState.Diag.DialogResult = $false } catch {}
+        $dlgState.Diag.Close()
+    }.GetNewClosure())
+
+    $diag.Add_Closing({
+        if (-not $dlgState.Saved) {
+            foreach ($spec in $dlgState.Specs) {
+                $global:UiFonts[$spec.Key] = [double]$dlgState.OrigFonts[$spec.Key]
+            }
+            Apply-UiFontSettings
+        }
+    }.GetNewClosure())
+
+    if ($Headless) {
+        return $diag
+    }
+    [void]$diag.ShowDialog()
+}
+
+if ($btnSettings) {
+    $btnSettings.Add_Click({
+        Show-SettingsDialog -OwnerWindow $window
+    })
+}
+
 # --- Выбор темы: тёмная или игровая «Пустошь» (GameTheme.ps1) ---
 # Цвета темы проставляются при загрузке окна, поэтому новая тема включается перезапуском лаунчера.
-$btnTheme = $window.FindName("BtnTheme")
+if (-not $btnTheme) { $btnTheme = $window.FindName("BtnTheme") }
 
 function Invoke-ThemeChange([string]$Name) {
     # Возврат к теме, в которой окно уже открыто, перезапуска не требует: надо только записать выбор
@@ -11516,6 +12127,10 @@ $window.Add_PreviewKeyDown({
         elseif ($e.Key -eq [System.Windows.Input.Key]::OemMinus -or $e.Key -eq [System.Windows.Input.Key]::Subtract) {
             $e.Handled = $true
             Set-AppZoom -1.0
+        }
+        elseif ($e.Key -eq [System.Windows.Input.Key]::OemComma) {
+            $e.Handled = $true
+            Show-SettingsDialog -OwnerWindow $window
         }
         elseif ($e.Key -eq [System.Windows.Input.Key]::D0 -or $e.Key -eq [System.Windows.Input.Key]::NumPad0) {
             $e.Handled = $true
