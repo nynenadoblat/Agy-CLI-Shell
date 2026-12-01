@@ -2325,6 +2325,61 @@ try {
         $viewerReattach.Close()
         Clear-AttachedImages
 
+        # 31.7. Обрезка изображения (Crop) в Show-ImageViewerWindow: сдвиг/отсев маркеров, синхронизация вложения и Undo
+        $viewerCrop = Show-ImageViewerWindow -FilePath $samplePng -Title "CropTest" -ReturnWindow
+        $vCrop = $viewerCrop.Tag
+        if (-not $vCrop -or -not $vCrop.BtnCrop -or -not $vCrop.PerformCrop) {
+            Write-Error "В Show-ImageViewerWindow отсутствуют контролы обрезки (BtnCrop / PerformCrop)!"
+            exit 1
+        }
+        & $vCrop.PerformAttach
+        $rIn = [System.Windows.Shapes.Rectangle]::new()
+        $rOut = [System.Windows.Shapes.Rectangle]::new()
+        $vCrop.ShapesList.Add([pscustomobject]@{ Type = "Rect"; Element = $rIn; X = 40.0; Y = 30.0; W = 80.0; H = 50.0; Color = "#FF3333" })
+        [void]$vCrop.AnnotCanvas.Children.Add($rIn)
+        $vCrop.ShapesList.Add([pscustomobject]@{ Type = "Rect"; Element = $rOut; X = 250.0; Y = 140.0; W = 40.0; H = 20.0; Color = "#FFD700" })
+        [void]$vCrop.AnnotCanvas.Children.Add($rOut)
+
+        & $vCrop.SwitchMode "Crop"
+        $vCrop.CropRect = [pscustomobject]@{ X = 20.0; Y = 20.0; W = 160.0; H = 100.0 }
+        & $vCrop.RenderCropOverlay
+        if ($vCrop.CropHudBorder.Visibility -ne [System.Windows.Visibility]::Visible -or $vCrop.LblCropDims.Text -notmatch '160.*100') {
+            Write-Error "Оверлей/HUD обрезки не отобразил размеры 160x100: vis=$($vCrop.CropHudBorder.Visibility), lbl='$($vCrop.LblCropDims.Text)'"
+            exit 1
+        }
+
+        $cropOk = & $vCrop.PerformCrop
+        if (-not $cropOk -or [int]$vCrop.Width -ne 160 -or [int]$vCrop.Height -ne 100 -or $vCrop.BitmapImage.PixelWidth -ne 160 -or $vCrop.BitmapImage.PixelHeight -ne 100) {
+            Write-Error "PerformCrop не обрезал изображение до 160x100 (Width=$($vCrop.Width), Height=$($vCrop.Height), Pixel=$($vCrop.BitmapImage.PixelWidth)x$($vCrop.BitmapImage.PixelHeight))"
+            exit 1
+        }
+        $croppedFilePath = $vCrop.TargetPath
+        if (-not $croppedFilePath -or -not (Test-Path -LiteralPath $croppedFilePath) -or $croppedFilePath -eq (Convert-Path -LiteralPath $samplePng)) {
+            Write-Error "PerformCrop должен сохранить новый обрезанный файл отдельно от оригинала: '$croppedFilePath'"
+            exit 1
+        }
+        if ($vCrop.ShapesList.Count -ne 1 -or [math]::Abs($vCrop.ShapesList[0].X - 20.0) -gt 0.5 -or [math]::Abs($vCrop.ShapesList[0].Y - 10.0) -gt 0.5) {
+            Write-Error "После обрезки оставшийся маркер должен сдвинуться в (20,10), а внешний отсеяться: count=$($vCrop.ShapesList.Count)"
+            exit 1
+        }
+        $croppedAtt = $global:AttachedImages[0]
+        $croppedAnnotPath = $croppedAtt.AnnotatedFilePath
+        if ($croppedAtt.FilePath -ne $croppedFilePath -or $croppedAtt.ImageSource.PixelWidth -ne 160 -or -not $croppedAtt.HasAnnotation -or -not $croppedAnnotPath -or -not (Test-Path -LiteralPath $croppedAnnotPath)) {
+            Write-Error "Обрезка не обновила вложение/разметку: path=$($croppedAtt.FilePath), px=$($croppedAtt.ImageSource.PixelWidth), annot=$croppedAnnotPath"
+            exit 1
+        }
+
+        # Undo Crop должен вернуть исходные размеры 320x180 и оба исходных маркера
+        & $vCrop.PerformUndo
+        if ([int]$vCrop.Width -ne 320 -or [int]$vCrop.Height -ne 180 -or $vCrop.ShapesList.Count -ne 2 -or $croppedAtt.FilePath -ne (Convert-Path -LiteralPath $samplePng)) {
+            Write-Error "PerformUndo не восстановил исходное изображение/маркеры после обрезки: size=$($vCrop.Width)x$($vCrop.Height), shapes=$($vCrop.ShapesList.Count)"
+            exit 1
+        }
+        $viewerCrop.Close()
+        if ($croppedAnnotPath -and (Test-Path -LiteralPath $croppedAnnotPath)) { Remove-Item -LiteralPath $croppedAnnotPath -Force -ErrorAction SilentlyContinue }
+        if ($croppedFilePath -and (Test-Path -LiteralPath $croppedFilePath)) { Remove-Item -LiteralPath $croppedFilePath -Force -ErrorAction SilentlyContinue }
+        Clear-AttachedImages
+
         # 31.6. Append-ResponseTime и Append-ChatStatusLine: отдельный Paragraph без склейки и без лишних пустых строк
         $rtDoc = [System.Windows.Documents.FlowDocument]::new()
         Append-MarkdownFormatted -Text "Финальный текст ответа." -Document $rtDoc -BaseColor "#D4D4D4" -FontSize 13.0

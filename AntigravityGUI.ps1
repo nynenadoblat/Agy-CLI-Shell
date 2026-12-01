@@ -1135,9 +1135,9 @@ function Show-ImageViewerWindow {
     # Создание окна просмотра
     $viewer = [System.Windows.Window]::new()
     $viewer.Title = "Просмотр изображения: $dispTitle ($w × $h)"
-    $viewer.Width = [math]::Min(1200, [math]::Max(880, $w + 80))
+    $viewer.Width = [math]::Min(1200, [math]::Max(900, $w + 80))
     $viewer.Height = [math]::Min(880, [math]::Max(580, $h + 170))
-    $viewer.MinWidth = 760
+    $viewer.MinWidth = 860
     $viewer.MinHeight = 480
     $viewer.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterOwner
     if ($window -and $window.IsVisible) {
@@ -1200,7 +1200,8 @@ function Show-ImageViewerWindow {
     $btnSys.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnSys.Add_Click({
         try {
-            $psi = [System.Diagnostics.ProcessStartInfo]::new($targetPath)
+            $curPath = if ($viewer.Tag -and $viewer.Tag.TargetPath) { $viewer.Tag.TargetPath } else { $targetPath }
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($curPath)
             $psi.UseShellExecute = $true
             [System.Diagnostics.Process]::Start($psi) | Out-Null
         } catch {
@@ -1220,7 +1221,8 @@ function Show-ImageViewerWindow {
     $btnFolder.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnFolder.Add_Click({
         try {
-            [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$targetPath`"") | Out-Null
+            $curPath = if ($viewer.Tag -and $viewer.Tag.TargetPath) { $viewer.Tag.TargetPath } else { $targetPath }
+            [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$curPath`"") | Out-Null
         } catch {}
     }.GetNewClosure())
     [void]$pnlActions.Children.Add($btnFolder)
@@ -1236,7 +1238,8 @@ function Show-ImageViewerWindow {
     $btnCopyImg.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnCopyImg.Add_Click({
         try {
-            [System.Windows.Clipboard]::SetImage($bi)
+            $curBmp = if ($viewer.Tag -and $viewer.Tag.BitmapImage) { $viewer.Tag.BitmapImage } else { $bi }
+            [System.Windows.Clipboard]::SetImage($curBmp)
             $btnCopyImg.Content = "✅ Скопировано!"
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
@@ -1260,7 +1263,8 @@ function Show-ImageViewerWindow {
     $btnCopyPath.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnCopyPath.Add_Click({
         try {
-            [System.Windows.Clipboard]::SetText($targetPath)
+            $curPath = if ($viewer.Tag -and $viewer.Tag.TargetPath) { $viewer.Tag.TargetPath } else { $targetPath }
+            [System.Windows.Clipboard]::SetText($curPath)
             $btnCopyPath.Content = "✅ Скопирован!"
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
@@ -1332,7 +1336,7 @@ function Show-ImageViewerWindow {
     $btnModePan.Content = "🖐️ Рука"
     $btnModePan.ToolTip = "Свободное перемещение и масштабирование (Клавиша H)"
     $btnModePan.Height = 28
-    $btnModePan.Padding = [System.Windows.Thickness]::new(10, 2, 10, 2)
+    $btnModePan.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
     $btnModePan.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
     $btnModePan.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnModePan.Background = (Get-CachedBrush "#1F6FEB" metal)
@@ -1346,7 +1350,7 @@ function Show-ImageViewerWindow {
     $btnModeRect.Content = "🔲 Рамка"
     $btnModeRect.ToolTip = "Выделить область прямоугольником (Клавиша R)"
     $btnModeRect.Height = 28
-    $btnModeRect.Padding = [System.Windows.Thickness]::new(10, 2, 10, 2)
+    $btnModeRect.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
     $btnModeRect.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
     $btnModeRect.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnModeRect.Background = (Get-CachedBrush "#21262D" metal)
@@ -1360,8 +1364,8 @@ function Show-ImageViewerWindow {
     $btnModeArrow.Content = "↗️ Стрелка"
     $btnModeArrow.ToolTip = "Нарисовать стрелку-указатель (Клавиша A)"
     $btnModeArrow.Height = 28
-    $btnModeArrow.Padding = [System.Windows.Thickness]::new(10, 2, 10, 2)
-    $btnModeArrow.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $btnModeArrow.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
+    $btnModeArrow.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
     $btnModeArrow.Cursor = [System.Windows.Input.Cursors]::Hand
     $btnModeArrow.Background = (Get-CachedBrush "#21262D" metal)
     $btnModeArrow.Foreground = (Get-CachedBrush "#C9D1D9" metal)
@@ -1369,6 +1373,20 @@ function Show-ImageViewerWindow {
     $btnModeArrow.BorderThickness = [System.Windows.Thickness]::new(1)
     $modeButtons.Add([pscustomobject]@{ Mode="Arrow"; Button=$btnModeArrow })
     [void]$pnlToolsLeft.Children.Add($btnModeArrow)
+
+    $btnModeCrop = [System.Windows.Controls.Button]::new()
+    $btnModeCrop.Content = "✂️ Обрезать"
+    $btnModeCrop.ToolTip = "Обрезать область изображения (Клавиша C)"
+    $btnModeCrop.Height = 28
+    $btnModeCrop.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
+    $btnModeCrop.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+    $btnModeCrop.Cursor = [System.Windows.Input.Cursors]::Hand
+    $btnModeCrop.Background = (Get-CachedBrush "#21262D" metal)
+    $btnModeCrop.Foreground = (Get-CachedBrush "#C9D1D9" metal)
+    $btnModeCrop.BorderBrush = (Get-CachedBrush "#30363D" metal)
+    $btnModeCrop.BorderThickness = [System.Windows.Thickness]::new(1)
+    $modeButtons.Add([pscustomobject]@{ Mode="Crop"; Button=$btnModeCrop })
+    [void]$pnlToolsLeft.Children.Add($btnModeCrop)
 
     $sep1 = [System.Windows.Controls.Border]::new()
     $sep1.Width = 1
@@ -1486,8 +1504,16 @@ function Show-ImageViewerWindow {
     $annotCanvas.Height = $h
     $annotCanvas.Background = [System.Windows.Media.Brushes]::Transparent
 
+    $cropCanvas = [System.Windows.Controls.Canvas]::new()
+    $cropCanvas.Width = $w
+    $cropCanvas.Height = $h
+    $cropCanvas.Background = [System.Windows.Media.Brushes]::Transparent
+    $cropCanvas.IsHitTestVisible = $false
+    $cropCanvas.Visibility = [System.Windows.Visibility]::Collapsed
+
     [void]$imgBox.Children.Add($imgView)
     [void]$imgBox.Children.Add($annotCanvas)
+    [void]$imgBox.Children.Add($cropCanvas)
 
     $transformGroup = [System.Windows.Media.TransformGroup]::new()
     $scaleTransform = [System.Windows.Media.ScaleTransform]::new(1.0, 1.0)
@@ -1499,6 +1525,64 @@ function Show-ImageViewerWindow {
 
     [void]$innerCanvas.Children.Add($imgBox)
     [void]$canvasHost.Children.Add($innerCanvas)
+
+    # Плавающая панель подтверждения обрезки (видна в режиме Crop при активном выделении)
+    $cropHudBorder = [System.Windows.Controls.Border]::new()
+    $cropHudBorder.Background = (Get-CachedBrush "#EA161B22" metal)
+    $cropHudBorder.BorderBrush = (Get-CachedBrush "#388BFD" metal)
+    $cropHudBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $cropHudBorder.CornerRadius = (New-ThemeCorner 8)
+    $cropHudBorder.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+    $cropHudBorder.Margin = [System.Windows.Thickness]::new(0, 0, 0, 16)
+    $cropHudBorder.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+    $cropHudBorder.VerticalAlignment = [System.Windows.VerticalAlignment]::Bottom
+    $cropHudBorder.Visibility = [System.Windows.Visibility]::Collapsed
+    try {
+        $dropSh = [System.Windows.Media.Effects.DropShadowEffect]::new()
+        $dropSh.Color = [System.Windows.Media.Colors]::Black
+        $dropSh.BlurRadius = 12
+        $dropSh.ShadowDepth = 2
+        $dropSh.Opacity = 0.65
+        $cropHudBorder.Effect = $dropSh
+    } catch {}
+
+    $cropHudPanel = [System.Windows.Controls.StackPanel]::new()
+    $cropHudPanel.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    $cropHudPanel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+
+    $lblCropDims = [System.Windows.Controls.TextBlock]::new()
+    $lblCropDims.Text = "✂️ 0 × 0 px"
+    $lblCropDims.Foreground = (Get-CachedBrush "#E6EDF3" metal)
+    $lblCropDims.FontSize = 12
+    $lblCropDims.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $lblCropDims.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $lblCropDims.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
+    [void]$cropHudPanel.Children.Add($lblCropDims)
+
+    $btnCropApply = [System.Windows.Controls.Button]::new()
+    $btnCropApply.Content = "✔ Применить обрезку"
+    $btnCropApply.ToolTip = "Обрезать изображение по выделенной рамке (Enter)"
+    $btnCropApply.Background = (Get-CachedBrush "#238636" metal)
+    $btnCropApply.Foreground = [System.Windows.Media.Brushes]::White
+    $btnCropApply.BorderThickness = [System.Windows.Thickness]::new(0)
+    $btnCropApply.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $btnCropApply.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+    $btnCropApply.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $btnCropApply.Cursor = [System.Windows.Input.Cursors]::Hand
+    [void]$cropHudPanel.Children.Add($btnCropApply)
+
+    $btnCropReset = [System.Windows.Controls.Button]::new()
+    $btnCropReset.Content = "✖ Сбросить"
+    $btnCropReset.ToolTip = "Отменить выделение области обрезки (Esc)"
+    $btnCropReset.Background = (Get-CachedBrush "#2D333B" metal)
+    $btnCropReset.Foreground = (Get-CachedBrush "#C9D1D9" metal)
+    $btnCropReset.BorderThickness = [System.Windows.Thickness]::new(0)
+    $btnCropReset.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+    $btnCropReset.Cursor = [System.Windows.Input.Cursors]::Hand
+    [void]$cropHudPanel.Children.Add($btnCropReset)
+
+    $cropHudBorder.Child = $cropHudPanel
+    [void]$canvasHost.Children.Add($cropHudBorder)
     [void]$rootGrid.Children.Add($canvasHost)
 
     # 4. Нижняя панель подсказок и масштабирования
@@ -1587,14 +1671,25 @@ function Show-ImageViewerWindow {
     $state = [hashtable]::Synchronized(@{
         Viewer             = $viewer
         CanvasHost         = $canvasHost
+        ImgBox             = $imgBox
+        ImgView            = $imgView
         AnnotCanvas        = $annotCanvas
+        CropCanvas         = $cropCanvas
+        CropHudBorder      = $cropHudBorder
+        LblCropDims        = $lblCropDims
         ScaleTransform     = $scaleTransform
         TranslateTransform = $translateTransform
         LblHelp            = $lblHelp
         LblZoomVal         = $lblZoomVal
+        TbTitle            = $tbTitle
+        TbMeta             = $tbMeta
+        DispTitle          = $dispTitle
         BtnPan             = $btnModePan
         BtnRect            = $btnModeRect
         BtnArrow           = $btnModeArrow
+        BtnCrop            = $btnModeCrop
+        BtnCropApply       = $btnCropApply
+        BtnCropReset       = $btnCropReset
         BtnUndo            = $btnUndo
         BtnClear           = $btnClear
         BtnApply           = $btnApply
@@ -1618,11 +1713,291 @@ function Show-ImageViewerWindow {
         InitialZoom        = 1.0
         CurrentShape       = $null
         ShapesList         = [System.Collections.Generic.List[psobject]]::new()
+        UndoStack          = [System.Collections.Generic.List[psobject]]::new()
+        CropRect           = $null
+        CropDragKind       = $null
+        CropOrigRect       = $null
         BitmapImage        = $bi
         TargetPath         = $targetPath
+        OriginalPath       = $targetPath
         AttachedItem       = $AttachedItem
     })
     $viewer.Tag = $state
+
+    # Единый рендерер сохранённой или пересчитанной фигуры на холсте аннотаций
+    $AddSavedShapeToCanvas = {
+        param([psobject]$saved, [switch]$SkipUndo)
+        if (-not $saved) { return $null }
+        $brush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($saved.Color)
+        $shapeObj = $null
+        if ($saved.Type -eq "Rect") {
+            $rShape = [System.Windows.Shapes.Rectangle]::new()
+            $rShape.Stroke = $brush
+            $rShape.StrokeThickness = $state.BaseThickness
+            $col = [System.Windows.Media.ColorConverter]::ConvertFromString($saved.Color)
+            $rShape.Fill = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(40, $col.R, $col.G, $col.B))
+            $rShape.RadiusX = 4
+            $rShape.RadiusY = 4
+            [System.Windows.Controls.Canvas]::SetLeft($rShape, $saved.X)
+            [System.Windows.Controls.Canvas]::SetTop($rShape, $saved.Y)
+            $rShape.Width = $saved.W
+            $rShape.Height = $saved.H
+            [void]$state.AnnotCanvas.Children.Add($rShape)
+            $shapeObj = [pscustomobject]@{
+                Type    = "Rect"
+                Element = $rShape
+                X       = $saved.X
+                Y       = $saved.Y
+                W       = $saved.W
+                H       = $saved.H
+                Color   = $saved.Color
+            }
+        } elseif ($saved.Type -eq "Arrow") {
+            $aShape = [System.Windows.Shapes.Path]::new()
+            $aShape.Stroke = $brush
+            $aShape.StrokeThickness = $state.BaseThickness
+            $aShape.Fill = $brush
+            $aShape.StrokeStartLineCap = [System.Windows.Media.PenLineCap]::Round
+            $aShape.StrokeEndLineCap = [System.Windows.Media.PenLineCap]::Round
+            $aShape.StrokeLineJoin = [System.Windows.Media.PenLineJoin]::Round
+            $aShape.Data = New-ArrowGeometry -x1 $saved.X1 -y1 $saved.Y1 -x2 $saved.X2 -y2 $saved.Y2 -headLength ($state.BaseThickness * 7.0) -headWidth ($state.BaseThickness * 3.5)
+            [void]$state.AnnotCanvas.Children.Add($aShape)
+            $shapeObj = [pscustomobject]@{
+                Type    = "Arrow"
+                Element = $aShape
+                X1      = $saved.X1
+                Y1      = $saved.Y1
+                X2      = $saved.X2
+                Y2      = $saved.Y2
+                Color   = $saved.Color
+            }
+        }
+        if ($shapeObj) {
+            $state.ShapesList.Add($shapeObj)
+            if (-not $SkipUndo) {
+                $state.UndoStack.Add([pscustomobject]@{ Kind = "Shape"; Shape = $shapeObj })
+            }
+        }
+        return $shapeObj
+    }.GetNewClosure()
+
+    $SnapshotShapes = {
+        $list = [System.Collections.Generic.List[psobject]]::new()
+        foreach ($sh in $state.ShapesList) {
+            if ($sh.Type -eq "Rect") {
+                $list.Add([pscustomobject]@{ Type = "Rect"; X = $sh.X; Y = $sh.Y; W = $sh.W; H = $sh.H; Color = $sh.Color })
+            } elseif ($sh.Type -eq "Arrow") {
+                $list.Add([pscustomobject]@{ Type = "Arrow"; X1 = $sh.X1; Y1 = $sh.Y1; X2 = $sh.X2; Y2 = $sh.Y2; Color = $sh.Color })
+            }
+        }
+        return $list
+    }.GetNewClosure()
+
+    # Отрисовка оверлея обрезки (маска, рамка, сетка третей и 8 угловых/краевых маркеров)
+    $RenderCropOverlay = {
+        $state.CropCanvas.Children.Clear()
+        $r = $state.CropRect
+        if (-not $r -or $r.W -lt 2.0 -or $r.H -lt 2.0) {
+            if ($state.CropHudBorder) { $state.CropHudBorder.Visibility = [System.Windows.Visibility]::Collapsed }
+            return
+        }
+
+        $z = [math]::Max(0.15, [double]$state.CurrentZoom)
+        $cx = [math]::Max(0.0, [math]::Min([double]$state.Width, [double]$r.X))
+        $cy = [math]::Max(0.0, [math]::Min([double]$state.Height, [double]$r.Y))
+        $cw = [math]::Max(1.0, [math]::Min([double]$state.Width - $cx, [double]$r.W))
+        $ch = [math]::Max(1.0, [math]::Min([double]$state.Height - $cy, [double]$r.H))
+
+        # Затемняющая маска вокруг области обрезки
+        $gg = [System.Windows.Media.GeometryGroup]::new()
+        $gg.FillRule = [System.Windows.Media.FillRule]::EvenOdd
+        $gg.Children.Add([System.Windows.Media.RectangleGeometry]::new([System.Windows.Rect]::new(0, 0, $state.Width, $state.Height)))
+        $gg.Children.Add([System.Windows.Media.RectangleGeometry]::new([System.Windows.Rect]::new($cx, $cy, $cw, $ch)))
+
+        $maskPath = [System.Windows.Shapes.Path]::new()
+        $maskPath.Fill = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(165, 0, 0, 0))
+        $maskPath.Data = $gg
+        [void]$state.CropCanvas.Children.Add($maskPath)
+
+        # Направляющие сетки третей
+        if ($cw -ge 30.0 -and $ch -ge 30.0) {
+            $gridBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(95, 255, 255, 255))
+            $gridThick = [math]::Max(0.6, 1.0 / $z)
+            foreach ($frac in @((1.0 / 3.0), (2.0 / 3.0))) {
+                $vx = $cx + $cw * $frac
+                $vl = [System.Windows.Shapes.Line]::new()
+                $vl.X1 = $vx; $vl.Y1 = $cy; $vl.X2 = $vx; $vl.Y2 = $cy + $ch
+                $vl.Stroke = $gridBrush; $vl.StrokeThickness = $gridThick
+                [void]$state.CropCanvas.Children.Add($vl)
+
+                $hy = $cy + $ch * $frac
+                $hl = [System.Windows.Shapes.Line]::new()
+                $hl.X1 = $cx; $hl.Y1 = $hy; $hl.X2 = $cx + $cw; $hl.Y2 = $hy
+                $hl.Stroke = $gridBrush; $hl.StrokeThickness = $gridThick
+                [void]$state.CropCanvas.Children.Add($hl)
+            }
+        }
+
+        # Чёткая двойная рамка выделения
+        $frameOuter = [System.Windows.Shapes.Rectangle]::new()
+        $frameOuter.Width = $cw
+        $frameOuter.Height = $ch
+        $frameOuter.Stroke = [System.Windows.Media.Brushes]::White
+        $frameOuter.StrokeThickness = [math]::Max(1.0, 1.8 / $z)
+        [System.Windows.Controls.Canvas]::SetLeft($frameOuter, $cx)
+        [System.Windows.Controls.Canvas]::SetTop($frameOuter, $cy)
+        [void]$state.CropCanvas.Children.Add($frameOuter)
+
+        $frameAccent = [System.Windows.Shapes.Rectangle]::new()
+        $frameAccent.Width = $cw
+        $frameAccent.Height = $ch
+        $frameAccent.Stroke = (Get-CachedBrush "#58A6FF" metal)
+        $frameAccent.StrokeThickness = [math]::Max(0.8, 1.2 / $z)
+        $dashArr = [System.Windows.Media.DoubleCollection]::new()
+        [void]$dashArr.Add(4.0)
+        [void]$dashArr.Add(3.0)
+        $frameAccent.StrokeDashArray = $dashArr
+        [System.Windows.Controls.Canvas]::SetLeft($frameAccent, $cx)
+        [System.Windows.Controls.Canvas]::SetTop($frameAccent, $cy)
+        [void]$state.CropCanvas.Children.Add($frameAccent)
+
+        # 8 маркеров изменения размера (углы + середины сторон)
+        $hSize = [math]::Max(6.0, [math]::Min(36.0, 9.0 / $z))
+        $hHalf = $hSize / 2.0
+        $hStroke = (Get-CachedBrush "#0D1117" metal)
+        $hThick = [math]::Max(0.8, 1.2 / $z)
+        $mx = $cx + ($cw / 2.0)
+        $my = $cy + ($ch / 2.0)
+        $rx2 = $cx + $cw
+        $by2 = $cy + $ch
+        $pts = @(
+            @($cx, $cy), @($mx, $cy), @($rx2, $cy),
+            @($rx2, $my), @($rx2, $by2),
+            @($mx, $by2), @($cx, $by2),
+            @($cx, $my)
+        )
+        foreach ($pt in $pts) {
+            $hd = [System.Windows.Shapes.Rectangle]::new()
+            $hd.Width = $hSize
+            $hd.Height = $hSize
+            $hd.Fill = [System.Windows.Media.Brushes]::White
+            $hd.Stroke = $hStroke
+            $hd.StrokeThickness = $hThick
+            [System.Windows.Controls.Canvas]::SetLeft($hd, $pt[0] - $hHalf)
+            [System.Windows.Controls.Canvas]::SetTop($hd, $pt[1] - $hHalf)
+            [void]$state.CropCanvas.Children.Add($hd)
+        }
+
+        if ($state.LblCropDims) {
+            $iwDisp = [math]::Max(1, [int][math]::Round($cw))
+            $ihDisp = [math]::Max(1, [int][math]::Round($ch))
+            $state.LblCropDims.Text = "✂️ $iwDisp × $ihDisp px"
+        }
+        if ($state.CropHudBorder) {
+            $state.CropHudBorder.Visibility = if ($cw -ge 8.0 -and $ch -ge 8.0) {
+                [System.Windows.Visibility]::Visible
+            } else {
+                [System.Windows.Visibility]::Collapsed
+            }
+        }
+    }.GetNewClosure()
+
+    $ClearCropOverlay = {
+        $state.CropRect = $null
+        $state.CropDragKind = $null
+        $state.CropOrigRect = $null
+        if ($state.CropCanvas) { $state.CropCanvas.Children.Clear() }
+        if ($state.CropHudBorder) { $state.CropHudBorder.Visibility = [System.Windows.Visibility]::Collapsed }
+    }.GetNewClosure()
+
+    $GetCropHitMode = {
+        param([double]$px, [double]$py)
+        $r = $state.CropRect
+        if (-not $r -or $r.W -lt 8.0 -or $r.H -lt 8.0) { return "New" }
+        $tol = [math]::Max(8.0, [math]::Min(48.0, 12.0 / [math]::Max(0.15, $state.CurrentZoom)))
+        $x1 = $r.X; $y1 = $r.Y; $x2 = $r.X + $r.W; $y2 = $r.Y + $r.H
+        $mx = ($x1 + $x2) / 2.0; $my = ($y1 + $y2) / 2.0
+
+        if ([math]::Abs($px - $x1) -le $tol -and [math]::Abs($py - $y1) -le $tol) { return "NW" }
+        if ([math]::Abs($px - $x2) -le $tol -and [math]::Abs($py - $y1) -le $tol) { return "NE" }
+        if ([math]::Abs($px - $x1) -le $tol -and [math]::Abs($py - $y2) -le $tol) { return "SW" }
+        if ([math]::Abs($px - $x2) -le $tol -and [math]::Abs($py - $y2) -le $tol) { return "SE" }
+        if ([math]::Abs($px - $mx) -le $tol -and [math]::Abs($py - $y1) -le $tol) { return "N" }
+        if ([math]::Abs($px - $mx) -le $tol -and [math]::Abs($py - $y2) -le $tol) { return "S" }
+        if ([math]::Abs($py - $my) -le $tol -and [math]::Abs($px - $x1) -le $tol) { return "W" }
+        if ([math]::Abs($py - $my) -le $tol -and [math]::Abs($px - $x2) -le $tol) { return "E" }
+
+        if ($px -ge ($x1 - $tol * 0.5) -and $px -le ($x2 + $tol * 0.5)) {
+            if ([math]::Abs($py - $y1) -le $tol) { return "N" }
+            if ([math]::Abs($py - $y2) -le $tol) { return "S" }
+        }
+        if ($py -ge ($y1 - $tol * 0.5) -and $py -le ($y2 + $tol * 0.5)) {
+            if ([math]::Abs($px - $x1) -le $tol) { return "W" }
+            if ([math]::Abs($px - $x2) -le $tol) { return "E" }
+        }
+        if ($px -ge $x1 -and $px -le $x2 -and $py -ge $y1 -and $py -le $y2) { return "Move" }
+        return "New"
+    }.GetNewClosure()
+
+    $GetCropCursor = {
+        param([string]$hit)
+        switch ($hit) {
+            "NW"   { return [System.Windows.Input.Cursors]::SizeNWSE }
+            "SE"   { return [System.Windows.Input.Cursors]::SizeNWSE }
+            "NE"   { return [System.Windows.Input.Cursors]::SizeNESW }
+            "SW"   { return [System.Windows.Input.Cursors]::SizeNESW }
+            "N"    { return [System.Windows.Input.Cursors]::SizeNS }
+            "S"    { return [System.Windows.Input.Cursors]::SizeNS }
+            "W"    { return [System.Windows.Input.Cursors]::SizeWE }
+            "E"    { return [System.Windows.Input.Cursors]::SizeWE }
+            "Move" { return [System.Windows.Input.Cursors]::SizeAll }
+            default { return [System.Windows.Input.Cursors]::Cross }
+        }
+    }.GetNewClosure()
+
+    $ResizeCanvasSurface = {
+        param($NewBitmap, [double]$NewW, [double]$NewH, [string]$NewPath)
+        $state.BitmapImage = $NewBitmap
+        $state.Width = $NewW
+        $state.Height = $NewH
+        $state.TargetPath = $NewPath
+        $state.BaseThickness = [math]::Max(3.0, [math]::Round($NewW / 350.0))
+
+        $state.ImgBox.Width = $NewW
+        $state.ImgBox.Height = $NewH
+        [System.Windows.Controls.Canvas]::SetLeft($state.ImgBox, -$NewW / 2.0)
+        [System.Windows.Controls.Canvas]::SetTop($state.ImgBox, -$NewH / 2.0)
+
+        $state.ImgView.Source = $NewBitmap
+        $state.ImgView.Width = $NewW
+        $state.ImgView.Height = $NewH
+        $state.AnnotCanvas.Width = $NewW
+        $state.AnnotCanvas.Height = $NewH
+        $state.CropCanvas.Width = $NewW
+        $state.CropCanvas.Height = $NewH
+
+        $fiNew = Get-Item -LiteralPath $NewPath -ErrorAction SilentlyContinue
+        $kbNew = if ($fiNew) { [math]::Round($fiNew.Length / 1024) } else { 0 }
+        $iwInt = [int][math]::Round($NewW)
+        $ihInt = [int][math]::Round($NewH)
+        $state.Viewer.Title = "Просмотр изображения: $($state.DispTitle) ($iwInt × $ihInt)"
+        $state.TbMeta.Text = "${iwInt} × ${ihInt} px  •  ${kbNew} KB  •  $NewPath"
+
+        if ($state.CanvasHost.ActualWidth -gt 50 -and $state.CanvasHost.ActualHeight -gt 50) {
+            $vw = $state.CanvasHost.ActualWidth - 20
+            $vh = $state.CanvasHost.ActualHeight - 20
+            $fit = [math]::Min(1.0, [math]::Min(($vw / $NewW), ($vh / $NewH)))
+            if ($fit -gt 0.05) {
+                $state.InitialZoom = $fit
+                $state.CurrentZoom = $fit
+                $state.ScaleTransform.ScaleX = $fit
+                $state.ScaleTransform.ScaleY = $fit
+                $state.TranslateTransform.X = 0.0
+                $state.TranslateTransform.Y = 0.0
+                $state.LblZoomVal.Text = "$([math]::Round($fit * 100))%"
+            }
+        }
+    }.GetNewClosure()
 
     # Обработчики режимов
     $SwitchMode = {
@@ -1639,6 +2014,13 @@ function Show-ImageViewerWindow {
                 $mb.Button.BorderBrush = (Get-CachedBrush "#30363D" metal)
             }
         }
+        if ($newMode -ne "Crop") {
+            & $ClearCropOverlay
+            if ($state.CropCanvas) { $state.CropCanvas.Visibility = [System.Windows.Visibility]::Collapsed }
+        } else {
+            if ($state.CropCanvas) { $state.CropCanvas.Visibility = [System.Windows.Visibility]::Visible }
+        }
+
         if ($newMode -eq "Pan") {
             $state.AnnotCanvas.Cursor = [System.Windows.Input.Cursors]::Hand
             $state.CanvasHost.Cursor = [System.Windows.Input.Cursors]::Hand
@@ -1651,12 +2033,18 @@ function Show-ImageViewerWindow {
             $state.AnnotCanvas.Cursor = [System.Windows.Input.Cursors]::Cross
             $state.CanvasHost.Cursor = [System.Windows.Input.Cursors]::Cross
             $state.LblHelp.Text = "💡 Рисование стрелки: протяните ЛКМ от начала к цели  •  Панорамирование: зажмите ПКМ/СКМ"
+        } elseif ($newMode -eq "Crop") {
+            $state.AnnotCanvas.Cursor = [System.Windows.Input.Cursors]::Cross
+            $state.CanvasHost.Cursor = [System.Windows.Input.Cursors]::Cross
+            $state.LblHelp.Text = "💡 Выделите область обрезки ЛКМ (можно двигать углы и края)  •  Enter: применить  •  Esc: сброс"
+            & $RenderCropOverlay
         }
     }.GetNewClosure()
 
     $btnModePan.Add_Click({ & $SwitchMode "Pan" }.GetNewClosure())
     $btnModeRect.Add_Click({ & $SwitchMode "Rect" }.GetNewClosure())
     $btnModeArrow.Add_Click({ & $SwitchMode "Arrow" }.GetNewClosure())
+    $btnModeCrop.Add_Click({ & $SwitchMode "Crop" }.GetNewClosure())
 
     # Выбор цвета маркера
     foreach ($cb in $state.ColorButtons) {
@@ -1675,9 +2063,49 @@ function Show-ImageViewerWindow {
         }.GetNewClosure())
     }
 
-    # Undo
+    # Undo (маркеры и обрезка в едином стеке)
     $PerformUndo = {
-        if ($state.ShapesList.Count -gt 0) {
+        if ($state.UndoStack.Count -gt 0) {
+            $entry = $state.UndoStack[$state.UndoStack.Count - 1]
+            $state.UndoStack.RemoveAt($state.UndoStack.Count - 1)
+            if ($entry.Kind -eq "Shape") {
+                $sh = $entry.Shape
+                if ($sh -and $sh.Element) {
+                    $state.AnnotCanvas.Children.Remove($sh.Element) | Out-Null
+                }
+                if ($sh) {
+                    $state.ShapesList.Remove($sh) | Out-Null
+                }
+            } elseif ($entry.Kind -eq "Crop") {
+                & $ClearCropOverlay
+                & $ResizeCanvasSurface $entry.PrevBitmap $entry.PrevWidth $entry.PrevHeight $entry.PrevTargetPath
+                $state.BaseThickness = $entry.PrevBaseThickness
+                $state.AnnotCanvas.Children.Clear()
+                $state.ShapesList.Clear()
+                if ($entry.PrevShapes) {
+                    foreach ($psh in $entry.PrevShapes) {
+                        [void](& $AddSavedShapeToCanvas $psh -SkipUndo)
+                    }
+                }
+                if ($state.AttachedItem -and $global:AttachedImages.Contains($state.AttachedItem)) {
+                    $att = $state.AttachedItem
+                    $att.FilePath = $entry.PrevAttachedFilePath
+                    $att.FileName = [System.IO.Path]::GetFileName($entry.PrevAttachedFilePath)
+                    $att.DisplayName = $entry.PrevAttachedDisplayName
+                    $att.DimInfo = $entry.PrevAttachedDimInfo
+                    $att.ImageSource = $entry.PrevBitmap
+                    if ($att.PSObject.Properties['HasAnnotation']) { $att.HasAnnotation = [bool]$entry.PrevAttachedHasAnnotation }
+                    if ($att.PSObject.Properties['AnnotatedFilePath']) { $att.AnnotatedFilePath = $entry.PrevAttachedAnnotatedPath }
+                    if ($att.PSObject.Properties['SavedShapes']) { $att.SavedShapes = $entry.PrevShapes }
+                    Render-AttachmentsUI
+                }
+                if ($entry.CreatedCropFile -and $entry.CreatedCropFile -ne $entry.PrevTargetPath -and (Test-Path -LiteralPath $entry.CreatedCropFile)) {
+                    $stillUsed = ($global:AttachedImages | Where-Object { $_.FilePath -eq $entry.CreatedCropFile -or $_.AnnotatedFilePath -eq $entry.CreatedCropFile })
+                    if (-not $stillUsed) { Remove-Item -LiteralPath $entry.CreatedCropFile -Force -ErrorAction SilentlyContinue }
+                }
+                $state.LblHelp.Text = "↩️ Обрезка отменена"
+            }
+        } elseif ($state.ShapesList.Count -gt 0) {
             $lastItem = $state.ShapesList[$state.ShapesList.Count - 1]
             if ($lastItem -and $lastItem.Element) {
                 $state.AnnotCanvas.Children.Remove($lastItem.Element) | Out-Null
@@ -1691,6 +2119,10 @@ function Show-ImageViewerWindow {
     $PerformClear = {
         $state.AnnotCanvas.Children.Clear()
         $state.ShapesList.Clear()
+        for ($ui = $state.UndoStack.Count - 1; $ui -ge 0; $ui--) {
+            if ($state.UndoStack[$ui].Kind -eq "Shape") { $state.UndoStack.RemoveAt($ui) }
+        }
+        if ($state.CurrentMode -eq "Crop") { & $ClearCropOverlay }
     }.GetNewClosure()
     $btnClear.Add_Click({ & $PerformClear }.GetNewClosure())
 
@@ -1700,6 +2132,7 @@ function Show-ImageViewerWindow {
         $state.ScaleTransform.ScaleX = $state.CurrentZoom
         $state.ScaleTransform.ScaleY = $state.CurrentZoom
         $state.LblZoomVal.Text = "$([math]::Round($state.CurrentZoom * 100))%"
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
     }.GetNewClosure())
 
     $btnZoomIn.Add_Click({
@@ -1707,6 +2140,7 @@ function Show-ImageViewerWindow {
         $state.ScaleTransform.ScaleX = $state.CurrentZoom
         $state.ScaleTransform.ScaleY = $state.CurrentZoom
         $state.LblZoomVal.Text = "$([math]::Round($state.CurrentZoom * 100))%"
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
     }.GetNewClosure())
 
     $btnZoomReset.Add_Click({
@@ -1716,6 +2150,7 @@ function Show-ImageViewerWindow {
         $state.TranslateTransform.X = 0.0
         $state.TranslateTransform.Y = 0.0
         $state.LblZoomVal.Text = "100%"
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
     }.GetNewClosure())
 
     $PerformZoomFit = {
@@ -1725,10 +2160,11 @@ function Show-ImageViewerWindow {
         $state.TranslateTransform.X = 0.0
         $state.TranslateTransform.Y = 0.0
         $state.LblZoomVal.Text = "$([math]::Round($state.InitialZoom * 100))%"
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
     }.GetNewClosure()
     $btnZoomFit.Add_Click({ & $PerformZoomFit }.GetNewClosure())
 
-    # Мышиные события: интерактивное панорамирование и рисование
+    # Мышиные события: интерактивное панорамирование, обрезка и рисование
     $canvasHost.Add_PreviewMouseDown({
         param($s, $e)
         if ($state.CurrentMode -eq "Pan") {
@@ -1755,7 +2191,7 @@ function Show-ImageViewerWindow {
                 $e.Handled = $true
             }
         } else {
-            # В режимах Rect и Arrow: ПКМ или СКМ панорамируют
+            # В режимах Rect, Arrow и Crop: ПКМ или СКМ панорамируют
             if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Right -or $e.ChangedButton -eq [System.Windows.Input.MouseButton]::Middle) {
                 $state.IsPanning = $true
                 $pos = $e.GetPosition($state.CanvasHost)
@@ -1769,39 +2205,54 @@ function Show-ImageViewerWindow {
                 return
             }
 
-            # ЛКМ рисует
+            # ЛКМ выделяет/рисует (кроме клика по плавающей HUD-панели обрезки)
             if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Left) {
+                if ($state.CropHudBorder -and $state.CropHudBorder.IsVisible -and ($state.CropHudBorder.IsAncestorOf($e.OriginalSource) -or $e.OriginalSource -eq $state.CropHudBorder)) {
+                    return
+                }
                 $pos = $e.GetPosition($state.AnnotCanvas)
                 $state.IsDrawing = $true
                 $state.StartX = [math]::Max(0.0, [math]::Min([double]$state.Width, $pos.X))
                 $state.StartY = [math]::Max(0.0, [math]::Min([double]$state.Height, $pos.Y))
 
-                $brush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($state.CurrentColor)
-
-                if ($state.CurrentMode -eq "Rect") {
-                    $shape = [System.Windows.Shapes.Rectangle]::new()
-                    $shape.Stroke = $brush
-                    $shape.StrokeThickness = $state.BaseThickness
-                    $col = [System.Windows.Media.ColorConverter]::ConvertFromString($state.CurrentColor)
-                    $shape.Fill = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(40, $col.R, $col.G, $col.B))
-                    $shape.RadiusX = 4
-                    $shape.RadiusY = 4
-                    [System.Windows.Controls.Canvas]::SetLeft($shape, $state.StartX)
-                    [System.Windows.Controls.Canvas]::SetTop($shape, $state.StartY)
-                    $shape.Width = 0
-                    $shape.Height = 0
-                    [void]$state.AnnotCanvas.Children.Add($shape)
-                    $state.CurrentShape = $shape
-                } elseif ($state.CurrentMode -eq "Arrow") {
-                    $shape = [System.Windows.Shapes.Path]::new()
-                    $shape.Stroke = $brush
-                    $shape.StrokeThickness = $state.BaseThickness
-                    $shape.Fill = $brush
-                    $shape.StrokeStartLineCap = [System.Windows.Media.PenLineCap]::Round
-                    $shape.StrokeEndLineCap = [System.Windows.Media.PenLineCap]::Round
-                    $shape.StrokeLineJoin = [System.Windows.Media.PenLineJoin]::Round
-                    [void]$state.AnnotCanvas.Children.Add($shape)
-                    $state.CurrentShape = $shape
+                if ($state.CurrentMode -eq "Crop") {
+                    $hit = & $GetCropHitMode $state.StartX $state.StartY
+                    $state.CropDragKind = $hit
+                    if ($hit -eq "New") {
+                        $state.CropOrigRect = $null
+                        $state.CropRect = [pscustomobject]@{ X = $state.StartX; Y = $state.StartY; W = 0.0; H = 0.0 }
+                    } else {
+                        $cr = $state.CropRect
+                        $state.CropOrigRect = [pscustomobject]@{ X = $cr.X; Y = $cr.Y; W = $cr.W; H = $cr.H }
+                    }
+                    $state.CanvasHost.Cursor = & $GetCropCursor $hit
+                } else {
+                    $brush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($state.CurrentColor)
+                    if ($state.CurrentMode -eq "Rect") {
+                        $shape = [System.Windows.Shapes.Rectangle]::new()
+                        $shape.Stroke = $brush
+                        $shape.StrokeThickness = $state.BaseThickness
+                        $col = [System.Windows.Media.ColorConverter]::ConvertFromString($state.CurrentColor)
+                        $shape.Fill = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(40, $col.R, $col.G, $col.B))
+                        $shape.RadiusX = 4
+                        $shape.RadiusY = 4
+                        [System.Windows.Controls.Canvas]::SetLeft($shape, $state.StartX)
+                        [System.Windows.Controls.Canvas]::SetTop($shape, $state.StartY)
+                        $shape.Width = 0
+                        $shape.Height = 0
+                        [void]$state.AnnotCanvas.Children.Add($shape)
+                        $state.CurrentShape = $shape
+                    } elseif ($state.CurrentMode -eq "Arrow") {
+                        $shape = [System.Windows.Shapes.Path]::new()
+                        $shape.Stroke = $brush
+                        $shape.StrokeThickness = $state.BaseThickness
+                        $shape.Fill = $brush
+                        $shape.StrokeStartLineCap = [System.Windows.Media.PenLineCap]::Round
+                        $shape.StrokeEndLineCap = [System.Windows.Media.PenLineCap]::Round
+                        $shape.StrokeLineJoin = [System.Windows.Media.PenLineJoin]::Round
+                        [void]$state.AnnotCanvas.Children.Add($shape)
+                        $state.CurrentShape = $shape
+                    }
                 }
 
                 $state.CanvasHost.CaptureMouse() | Out-Null
@@ -1818,6 +2269,37 @@ function Show-ImageViewerWindow {
             $deltaY = $cur.Y - $state.StartMouseY
             $state.TranslateTransform.X = $state.StartTransX + $deltaX
             $state.TranslateTransform.Y = $state.StartTransY + $deltaY
+        } elseif ($state.IsDrawing -and $state.CurrentMode -eq "Crop") {
+            $curPos = $e.GetPosition($state.AnnotCanvas)
+            $curX = [math]::Max(0.0, [math]::Min([double]$state.Width, $curPos.X))
+            $curY = [math]::Max(0.0, [math]::Min([double]$state.Height, $curPos.Y))
+            $kind = $state.CropDragKind
+            if ($kind -eq "New") {
+                $minX = [math]::Min($state.StartX, $curX)
+                $minY = [math]::Min($state.StartY, $curY)
+                $rw = [math]::Abs($curX - $state.StartX)
+                $rh = [math]::Abs($curY - $state.StartY)
+                $state.CropRect = [pscustomobject]@{ X = $minX; Y = $minY; W = $rw; H = $rh }
+            } elseif ($state.CropOrigRect) {
+                $orig = $state.CropOrigRect
+                $dx = $curX - $state.StartX
+                $dy = $curY - $state.StartY
+                $nx = $orig.X; $ny = $orig.Y; $nx2 = $orig.X + $orig.W; $ny2 = $orig.Y + $orig.H
+                $minSz = 8.0
+                if ($kind -eq "Move") {
+                    $nx = [math]::Max(0.0, [math]::Min([double]$state.Width - $orig.W, $orig.X + $dx))
+                    $ny = [math]::Max(0.0, [math]::Min([double]$state.Height - $orig.H, $orig.Y + $dy))
+                    $nx2 = $nx + $orig.W
+                    $ny2 = $ny + $orig.H
+                } else {
+                    if ($kind -match 'W') { $nx  = [math]::Max(0.0, [math]::Min($nx2 - $minSz, $orig.X + $dx)) }
+                    if ($kind -match 'E') { $nx2 = [math]::Min([double]$state.Width, [math]::Max($nx + $minSz, $orig.X + $orig.W + $dx)) }
+                    if ($kind -match 'N') { $ny  = [math]::Max(0.0, [math]::Min($ny2 - $minSz, $orig.Y + $dy)) }
+                    if ($kind -match 'S') { $ny2 = [math]::Min([double]$state.Height, [math]::Max($ny + $minSz, $orig.Y + $orig.H + $dy)) }
+                }
+                $state.CropRect = [pscustomobject]@{ X = $nx; Y = $ny; W = ($nx2 - $nx); H = ($ny2 - $ny) }
+            }
+            & $RenderCropOverlay
         } elseif ($state.IsDrawing -and $state.CurrentShape) {
             $curPos = $e.GetPosition($state.AnnotCanvas)
             $curX = [math]::Max(0.0, [math]::Min([double]$state.Width, $curPos.X))
@@ -1838,6 +2320,12 @@ function Show-ImageViewerWindow {
                     $state.CurrentShape.Data = $arrowGeom
                 }
             }
+        } elseif ($state.CurrentMode -eq "Crop") {
+            $hPos = $e.GetPosition($state.AnnotCanvas)
+            $hit = & $GetCropHitMode $hPos.X $hPos.Y
+            $curCursor = & $GetCropCursor $hit
+            $state.CanvasHost.Cursor = $curCursor
+            $state.AnnotCanvas.Cursor = $curCursor
         }
     }.GetNewClosure())
 
@@ -1856,10 +2344,18 @@ function Show-ImageViewerWindow {
             $state.IsDrawing = $false
             $state.CanvasHost.ReleaseMouseCapture()
 
-            if ($state.CurrentShape) {
+            if ($state.CurrentMode -eq "Crop") {
+                $state.CropDragKind = $null
+                $state.CropOrigRect = $null
+                if (-not $state.CropRect -or $state.CropRect.W -lt 8.0 -or $state.CropRect.H -lt 8.0) {
+                    & $ClearCropOverlay
+                } else {
+                    & $RenderCropOverlay
+                }
+            } elseif ($state.CurrentShape) {
                 if ($state.CurrentMode -eq "Rect") {
                     if ($state.CurrentShape.Width -ge 6 -and $state.CurrentShape.Height -ge 6) {
-                        $state.ShapesList.Add([pscustomobject]@{
+                        $newRectObj = [pscustomobject]@{
                             Type    = "Rect"
                             Element = $state.CurrentShape
                             X       = [System.Windows.Controls.Canvas]::GetLeft($state.CurrentShape)
@@ -1867,7 +2363,9 @@ function Show-ImageViewerWindow {
                             W       = $state.CurrentShape.Width
                             H       = $state.CurrentShape.Height
                             Color   = $state.CurrentColor
-                        })
+                        }
+                        $state.ShapesList.Add($newRectObj)
+                        $state.UndoStack.Add([pscustomobject]@{ Kind = "Shape"; Shape = $newRectObj })
                     } else {
                         $state.AnnotCanvas.Children.Remove($state.CurrentShape) | Out-Null
                     }
@@ -1879,7 +2377,7 @@ function Show-ImageViewerWindow {
                     $dy = $curY - $state.StartY
                     $len = [math]::Sqrt($dx * $dx + $dy * $dy)
                     if ($len -ge 10.0) {
-                        $state.ShapesList.Add([pscustomobject]@{
+                        $newArrowObj = [pscustomobject]@{
                             Type    = "Arrow"
                             Element = $state.CurrentShape
                             X1      = $state.StartX
@@ -1887,7 +2385,9 @@ function Show-ImageViewerWindow {
                             X2      = $curX
                             Y2      = $curY
                             Color   = $state.CurrentColor
-                        })
+                        }
+                        $state.ShapesList.Add($newArrowObj)
+                        $state.UndoStack.Add([pscustomobject]@{ Kind = "Shape"; Shape = $newArrowObj })
                     } else {
                         $state.AnnotCanvas.Children.Remove($state.CurrentShape) | Out-Null
                     }
@@ -1906,6 +2406,8 @@ function Show-ImageViewerWindow {
                 $state.AnnotCanvas.Children.Remove($state.CurrentShape) | Out-Null
                 $state.CurrentShape = $null
             }
+            $state.CropDragKind = $null
+            $state.CropOrigRect = $null
         }
         if ($state.CurrentMode -eq "Pan") {
             $state.CanvasHost.Cursor = [System.Windows.Input.Cursors]::Hand
@@ -1923,6 +2425,7 @@ function Show-ImageViewerWindow {
         $state.ScaleTransform.ScaleX = $state.CurrentZoom
         $state.ScaleTransform.ScaleY = $state.CurrentZoom
         $state.LblZoomVal.Text = "$([math]::Round($state.CurrentZoom * 100))%"
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
     }.GetNewClosure())
 
     # Автоматическая подгонка масштаба при загрузке и изменении размера окна (UpdateFitZoom)
@@ -1941,6 +2444,7 @@ function Show-ImageViewerWindow {
                     $state.TranslateTransform.X = 0.0
                     $state.TranslateTransform.Y = 0.0
                     $state.LblZoomVal.Text = "$([math]::Round($fit * 100))%"
+                    if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
                 }
             }
         }
@@ -1952,49 +2456,7 @@ function Show-ImageViewerWindow {
     # Восстановление сохраненных маркеров при повторном открытии того же изображения
     if ($AttachedItem -and $AttachedItem.PSObject.Properties['SavedShapes'] -and $AttachedItem.SavedShapes) {
         foreach ($saved in $AttachedItem.SavedShapes) {
-            $brush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($saved.Color)
-            if ($saved.Type -eq "Rect") {
-                $rShape = [System.Windows.Shapes.Rectangle]::new()
-                $rShape.Stroke = $brush
-                $rShape.StrokeThickness = $state.BaseThickness
-                $col = [System.Windows.Media.ColorConverter]::ConvertFromString($saved.Color)
-                $rShape.Fill = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(40, $col.R, $col.G, $col.B))
-                $rShape.RadiusX = 4
-                $rShape.RadiusY = 4
-                [System.Windows.Controls.Canvas]::SetLeft($rShape, $saved.X)
-                [System.Windows.Controls.Canvas]::SetTop($rShape, $saved.Y)
-                $rShape.Width = $saved.W
-                $rShape.Height = $saved.H
-                [void]$state.AnnotCanvas.Children.Add($rShape)
-                $state.ShapesList.Add([pscustomobject]@{
-                    Type    = "Rect"
-                    Element = $rShape
-                    X       = $saved.X
-                    Y       = $saved.Y
-                    W       = $saved.W
-                    H       = $saved.H
-                    Color   = $saved.Color
-                })
-            } elseif ($saved.Type -eq "Arrow") {
-                $aShape = [System.Windows.Shapes.Path]::new()
-                $aShape.Stroke = $brush
-                $aShape.StrokeThickness = $state.BaseThickness
-                $aShape.Fill = $brush
-                $aShape.StrokeStartLineCap = [System.Windows.Media.PenLineCap]::Round
-                $aShape.StrokeEndLineCap = [System.Windows.Media.PenLineCap]::Round
-                $aShape.StrokeLineJoin = [System.Windows.Media.PenLineJoin]::Round
-                $aShape.Data = New-ArrowGeometry -x1 $saved.X1 -y1 $saved.Y1 -x2 $saved.X2 -y2 $saved.Y2 -headLength ($state.BaseThickness * 7.0) -headWidth ($state.BaseThickness * 3.5)
-                [void]$state.AnnotCanvas.Children.Add($aShape)
-                $state.ShapesList.Add([pscustomobject]@{
-                    Type    = "Arrow"
-                    Element = $aShape
-                    X1      = $saved.X1
-                    Y1      = $saved.Y1
-                    X2      = $saved.X2
-                    Y2      = $saved.Y2
-                    Color   = $saved.Color
-                })
-            }
+            [void](& $AddSavedShapeToCanvas $saved)
         }
     }
 
@@ -2077,28 +2539,7 @@ function Show-ImageViewerWindow {
             }
 
             # 3. Привязка к списку вложений
-            $savedShapesList = [System.Collections.Generic.List[psobject]]::new()
-            foreach ($sh in $state.ShapesList) {
-                if ($sh.Type -eq "Rect") {
-                    $savedShapesList.Add([pscustomobject]@{
-                        Type  = "Rect"
-                        X     = $sh.X
-                        Y     = $sh.Y
-                        W     = $sh.W
-                        H     = $sh.H
-                        Color = $sh.Color
-                    })
-                } elseif ($sh.Type -eq "Arrow") {
-                    $savedShapesList.Add([pscustomobject]@{
-                        Type  = "Arrow"
-                        X1    = $sh.X1
-                        Y1    = $sh.Y1
-                        X2    = $sh.X2
-                        Y2    = $sh.Y2
-                        Color = $sh.Color
-                    })
-                }
-            }
+            $savedShapesList = & $SnapshotShapes
 
             if ($targetAtt) {
                 if ($targetAtt.PSObject.Properties['AnnotatedFilePath']) {
@@ -2160,7 +2601,155 @@ function Show-ImageViewerWindow {
     }.GetNewClosure()
     $btnApply.Add_Click({ [void](& $PerformApply) }.GetNewClosure())
 
+    # Выполнение обрезки изображения (недеструктивно с сохранением нового файла в .antigravity\attachments и поддержкой Undo)
+    $PerformCrop = {
+        param(
+            [double]$CropX = -1.0,
+            [double]$CropY = -1.0,
+            [double]$CropW = -1.0,
+            [double]$CropH = -1.0
+        )
+        $rx = $CropX; $ry = $CropY; $rw = $CropW; $rh = $CropH
+        if ($rw -le 0.0 -or $rh -le 0.0) {
+            if (-not $state.CropRect -or $state.CropRect.W -lt 4.0 -or $state.CropRect.H -lt 4.0) {
+                if (-not $isHeadlessEnv) {
+                    [System.Windows.MessageBox]::Show("Выделите область на изображении перед обрезкой.", "Область не выбрана", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
+                }
+                return $false
+            }
+            $rx = [double]$state.CropRect.X
+            $ry = [double]$state.CropRect.Y
+            $rw = [double]$state.CropRect.W
+            $rh = [double]$state.CropRect.H
+        }
+
+        try {
+            $maxW = [int][math]::Max(1, [math]::Round($state.Width))
+            $maxH = [int][math]::Max(1, [math]::Round($state.Height))
+            $iw = [int][math]::Max(1, [math]::Min($maxW, [math]::Round($rw)))
+            $ih = [int][math]::Max(1, [math]::Min($maxH, [math]::Round($rh)))
+            $ix = [int][math]::Max(0, [math]::Min($maxW - $iw, [math]::Round($rx)))
+            $iy = [int][math]::Max(0, [math]::Min($maxH - $ih, [math]::Round($ry)))
+
+            $srcBmp = $state.BitmapImage
+            $pxSrcW = [int][math]::Max(1, $srcBmp.PixelWidth)
+            $pxSrcH = [int][math]::Max(1, $srcBmp.PixelHeight)
+            $sx = $pxSrcW / [double]$maxW
+            $sy = $pxSrcH / [double]$maxH
+            $pxW = [int][math]::Max(1, [math]::Min($pxSrcW, [math]::Round($iw * $sx)))
+            $pxH = [int][math]::Max(1, [math]::Min($pxSrcH, [math]::Round($ih * $sy)))
+            $pxX = [int][math]::Max(0, [math]::Min($pxSrcW - $pxW, [math]::Round($ix * $sx)))
+            $pxY = [int][math]::Max(0, [math]::Min($pxSrcH - $pxH, [math]::Round($iy * $sy)))
+
+            $croppedSrc = [System.Windows.Media.Imaging.CroppedBitmap]::new($srcBmp, [System.Windows.Int32Rect]::new($pxX, $pxY, $pxW, $pxH))
+
+            $attachDir = Get-AttachmentsDirectory
+            $baseFn = [System.IO.Path]::GetFileNameWithoutExtension($state.OriginalPath)
+            $cleanBase = $baseFn -replace '(_crop_\d{6}_\d{3}|_annotated)$', ''
+            $croppedPath = Join-Path $attachDir "${cleanBase}_crop_$(Get-Date -Format 'HHmmss_fff').png"
+
+            $enc = [System.Windows.Media.Imaging.PngBitmapEncoder]::new()
+            $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($croppedSrc))
+            $fsOut = [System.IO.FileStream]::new($croppedPath, [System.IO.FileMode]::Create)
+            try {
+                $enc.Save($fsOut)
+            } finally {
+                $fsOut.Close()
+            }
+
+            $loadedCrop = Load-BitmapImageFromFile -FilePath $croppedPath
+            if (-not $loadedCrop -or -not $loadedCrop.ImageSource) { return $false }
+
+            $prevShapesSnap = & $SnapshotShapes
+            $targetAtt = if ($state.AttachedItem -and $global:AttachedImages.Contains($state.AttachedItem)) { $state.AttachedItem } else { $null }
+            if (-not $targetAtt) {
+                $targetAtt = $global:AttachedImages | Where-Object { $_.FilePath -eq $state.TargetPath -or $_.AnnotatedFilePath -eq $state.TargetPath } | Select-Object -First 1
+            }
+
+            $state.UndoStack.Add([pscustomobject]@{
+                Kind                      = "Crop"
+                PrevBitmap                = $state.BitmapImage
+                PrevWidth                 = $state.Width
+                PrevHeight                = $state.Height
+                PrevTargetPath            = $state.TargetPath
+                PrevBaseThickness         = $state.BaseThickness
+                PrevShapes                = $prevShapesSnap
+                CreatedCropFile           = $croppedPath
+                PrevAttachedFilePath      = if ($targetAtt) { $targetAtt.FilePath } else { $null }
+                PrevAttachedDisplayName   = if ($targetAtt) { $targetAtt.DisplayName } else { $null }
+                PrevAttachedDimInfo       = if ($targetAtt) { $targetAtt.DimInfo } else { $null }
+                PrevAttachedHasAnnotation = if ($targetAtt -and $targetAtt.PSObject.Properties['HasAnnotation']) { [bool]$targetAtt.HasAnnotation } else { $false }
+                PrevAttachedAnnotatedPath = if ($targetAtt -and $targetAtt.PSObject.Properties['AnnotatedFilePath']) { $targetAtt.AnnotatedFilePath } else { $null }
+            })
+
+            # Переносим холст на обрезанное изображение
+            & $ResizeCanvasSurface $loadedCrop.ImageSource ([double]$loadedCrop.Width) ([double]$loadedCrop.Height) $croppedPath
+
+            # Сдвигаем существующие маркеры в новые координаты обрезки
+            $state.AnnotCanvas.Children.Clear()
+            $state.ShapesList.Clear()
+            foreach ($psh in $prevShapesSnap) {
+                if ($psh.Type -eq "Rect") {
+                    $rx1 = [math]::Max(0.0, [double]$psh.X - $ix)
+                    $ry1 = [math]::Max(0.0, [double]$psh.Y - $iy)
+                    $rx2 = [math]::Min([double]$iw, ([double]$psh.X + [double]$psh.W) - $ix)
+                    $ry2 = [math]::Min([double]$ih, ([double]$psh.Y + [double]$psh.H) - $iy)
+                    if (($rx2 - $rx1) -ge 4.0 -and ($ry2 - $ry1) -ge 4.0) {
+                        [void](& $AddSavedShapeToCanvas ([pscustomobject]@{ Type="Rect"; X=$rx1; Y=$ry1; W=($rx2 - $rx1); H=($ry2 - $ry1); Color=$psh.Color }) -SkipUndo)
+                    }
+                } elseif ($psh.Type -eq "Arrow") {
+                    $ax1 = [double]$psh.X1 - $ix; $ay1 = [double]$psh.Y1 - $iy
+                    $ax2 = [double]$psh.X2 - $ix; $ay2 = [double]$psh.Y2 - $iy
+                    $minAx = [math]::Min($ax1, $ax2); $maxAx = [math]::Max($ax1, $ax2)
+                    $minAy = [math]::Min($ay1, $ay2); $maxAy = [math]::Max($ay1, $ay2)
+                    if ($maxAx -ge 0.0 -and $minAx -le [double]$iw -and $maxAy -ge 0.0 -and $minAy -le [double]$ih) {
+                        [void](& $AddSavedShapeToCanvas ([pscustomobject]@{ Type="Arrow"; X1=$ax1; Y1=$ay1; X2=$ax2; Y2=$ay2; Color=$psh.Color }) -SkipUndo)
+                    }
+                }
+            }
+
+            if ($targetAtt) {
+                $cropLen = 0
+                try { $cropLen = (Get-Item -LiteralPath $croppedPath -ErrorAction SilentlyContinue).Length } catch {}
+                $targetAtt.FilePath = $croppedPath
+                $targetAtt.FileName = [System.IO.Path]::GetFileName($croppedPath)
+                if ($targetAtt.DisplayName -match '^Скриншот\s*\(') {
+                    $targetAtt.DisplayName = "Скриншот ($($loadedCrop.Width)x$($loadedCrop.Height))"
+                } else {
+                    $targetAtt.DisplayName = "$cleanBase ($($loadedCrop.Width)x$($loadedCrop.Height))"
+                }
+                $targetAtt.DimInfo = "$($loadedCrop.Width)x$($loadedCrop.Height) • $([math]::Round($cropLen / 1024)) KB"
+                $targetAtt.ImageSource = $loadedCrop.ImageSource
+                $state.AttachedItem = $targetAtt
+
+                if ($state.ShapesList.Count -gt 0) {
+                    [void](& $PerformApply)
+                } else {
+                    if ($targetAtt.PSObject.Properties['HasAnnotation']) { $targetAtt.HasAnnotation = $false }
+                    if ($targetAtt.PSObject.Properties['AnnotatedFilePath']) { $targetAtt.AnnotatedFilePath = $null }
+                    if ($targetAtt.PSObject.Properties['SavedShapes']) { $targetAtt.SavedShapes = $null }
+                    Render-AttachmentsUI
+                }
+            }
+
+            & $SwitchMode "Pan"
+            $state.LblHelp.Text = "✅ Изображение обрезано до $($loadedCrop.Width) × $($loadedCrop.Height) px (Ctrl+Z для отмены)"
+            return $true
+        } catch {
+            if (-not $isHeadlessEnv) {
+                [System.Windows.MessageBox]::Show("Не удалось обрезать изображение: $($_.ToString())", "Ошибка обрезки", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+            }
+            return $false
+        }
+    }.GetNewClosure()
+
+    $btnCropApply.Add_Click({ [void](& $PerformCrop) }.GetNewClosure())
+    $btnCropReset.Add_Click({ & $ClearCropOverlay }.GetNewClosure())
+
     $PerformAttach = {
+        if ($state.CurrentMode -eq "Crop" -and $state.CropRect -and $state.CropRect.W -ge 8.0 -and $state.CropRect.H -ge 8.0) {
+            [void](& $PerformCrop)
+        }
         if ($state.ShapesList.Count -gt 0) {
             $ok = & $PerformApply
             if (-not $ok) { return }
@@ -2199,26 +2788,41 @@ function Show-ImageViewerWindow {
     }.GetNewClosure()
     $btnAttachToMsg.Add_Click({ & $PerformAttach }.GetNewClosure())
 
+    $state.PerformCrop = $PerformCrop
     $state.PerformApply = $PerformApply
     $state.PerformAttach = $PerformAttach
+    $state.PerformUndo = $PerformUndo
+    $state.SwitchMode = $SwitchMode
+    $state.RenderCropOverlay = $RenderCropOverlay
 
     # Горячие клавиши
     $viewer.Add_KeyDown({
         param($s, $e)
+        $hasCtrl = [bool]([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control)
         if ($e.Key -eq [System.Windows.Input.Key]::Escape) {
+            if ($state.CurrentMode -eq "Crop" -and $state.CropRect) {
+                & $ClearCropOverlay
+                $e.Handled = $true
+                return
+            }
             $viewer.Close()
-        } elseif ($e.Key -eq [System.Windows.Input.Key]::Enter -and ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control)) {
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Enter -and $hasCtrl) {
             & $PerformAttach
-        } elseif ($e.Key -eq [System.Windows.Input.Key]::Z -and [System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) {
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Enter -and $state.CurrentMode -eq "Crop" -and $state.CropRect) {
+            $e.Handled = $true
+            [void](& $PerformCrop)
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::Z -and $hasCtrl) {
             & $PerformUndo
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::C -and $hasCtrl) {
+            try { [System.Windows.Clipboard]::SetImage($state.BitmapImage) } catch {}
         } elseif ($e.Key -eq [System.Windows.Input.Key]::H) {
             & $SwitchMode "Pan"
         } elseif ($e.Key -eq [System.Windows.Input.Key]::R) {
             & $SwitchMode "Rect"
         } elseif ($e.Key -eq [System.Windows.Input.Key]::A) {
             & $SwitchMode "Arrow"
-        } elseif ($e.Key -eq [System.Windows.Input.Key]::C -and [System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) {
-            try { [System.Windows.Clipboard]::SetImage($bi) } catch {}
+        } elseif ($e.Key -eq [System.Windows.Input.Key]::C) {
+            & $SwitchMode "Crop"
         } elseif ($e.Key -eq [System.Windows.Input.Key]::F) {
             & $PerformZoomFit
         } elseif ($e.Key -eq [System.Windows.Input.Key]::D1 -or $e.Key -eq [System.Windows.Input.Key]::NumPad1 -or $e.Key -eq [System.Windows.Input.Key]::D0 -or $e.Key -eq [System.Windows.Input.Key]::NumPad0) {
@@ -2228,6 +2832,7 @@ function Show-ImageViewerWindow {
             $state.TranslateTransform.X = 0.0
             $state.TranslateTransform.Y = 0.0
             $state.LblZoomVal.Text = "100%"
+            if ($state.CurrentMode -eq "Crop" -and $state.CropRect) { & $RenderCropOverlay }
         }
     }.GetNewClosure())
 
