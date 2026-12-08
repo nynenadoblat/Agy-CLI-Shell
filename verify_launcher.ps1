@@ -2131,6 +2131,47 @@ if ($null -eq $wdStatusDoneState.DoneStep -or $wdStatusDoneState.DoneStep.step_i
     exit 1
 }
 
+# 30.1. Регрессия Watchdog (кейс task-1741 / 08a30972): уведомление NotificationTimeoutSeconds ("still running after 90s")
+#       и Status: RUNNING из manage_task не должны снимать задачу и вызывать убийство agy
+$wdStillRunningTail = @"
+{"step_index":1740,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:32:25Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"unity test"}}]}
+{"step_index":1741,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-08T20:32:34Z","content":"Tool is running as a background task with task id: 08a30972-c710-4529-81a5-133da49219ab/task-1741\nTask Description: unity test"}
+{"step_index":1742,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:32:45Z","content":"Запускаю тесты в Unity."}
+{"step_index":1743,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-08T20:34:15Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-08T20:34:15Z sender=08a30972-c710-4529-81a5-133da49219ab/task-1741 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 90s: unity test\n</SYSTEM_MESSAGE>"}
+{"step_index":1744,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:34:15Z","tool_calls":[{"name":"manage_task","args":{"Action":"\"status\"","TaskId":"\"task-1741\""}}]}
+{"step_index":1745,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-08T20:34:23Z","content":"Task: 08a30972-c710-4529-81a5-133da49219ab/task-1741\nStatus: RUNNING\nLog: file:///C:/tmp/task-1741.log"}
+{"step_index":1746,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:34:24Z","content":"Тесты ещё выполняются в Unity (task-1741), жду завершения цикла."}
+"@
+$wdStillRunningState = Get-TranscriptWatchdogState -TailText $wdStillRunningTail -TruncatedStart $false
+if ($null -ne $wdStillRunningState.DoneStep -or -not $wdStillRunningState.HasPendingBgTasks -or ($wdStillRunningState.PendingTaskIds -notcontains "08a30972-c710-4529-81a5-133da49219ab/task-1741")) {
+    Write-Error "Watchdog не должен снимать активную задачу после уведомления 'Background command is still running after 90s' и Status: RUNNING!"
+    exit 1
+}
+
+# Усечённый хвост: запуск задачи остался за пределами 262KB, видны только still-running / Status: RUNNING
+$wdTruncStillRunningTail = @"
+{"step_index":1743,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-08T20:34:15Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-08T20:34:15Z sender=08a30972-c710-4529-81a5-133da49219ab/task-1741 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 90s: unity test\n</SYSTEM_MESSAGE>"}
+{"step_index":1745,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-08T20:34:23Z","content":"Task: 08a30972-c710-4529-81a5-133da49219ab/task-1741\nStatus: RUNNING"}
+{"step_index":1746,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:34:24Z","content":"Жду завершения цикла."}
+"@
+$wdTruncStillState = Get-TranscriptWatchdogState -TailText $wdTruncStillRunningTail -TruncatedStart $false
+if ($null -ne $wdTruncStillState.DoneStep -or -not $wdTruncStillState.HasPendingBgTasks -or ($wdTruncStillState.PendingTaskIds -notcontains "08a30972-c710-4529-81a5-133da49219ab/task-1741")) {
+    Write-Error "Watchdog должен защищать задачу по 'still running' / 'Status: RUNNING', даже если её запуск выпал из хвоста!"
+    exit 1
+}
+
+# Настоящее завершение задачи после still-running разблокирует ход
+$wdStillDoneTail = @"
+$wdStillRunningTail
+{"step_index":1747,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-08T20:35:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-08T20:35:00Z sender=08a30972-c710-4529-81a5-133da49219ab/task-1741 priority=MESSAGE_PRIORITY_HIGH content=Task id \"08a30972-c710-4529-81a5-133da49219ab/task-1741\" finished with result:\nOK\n</SYSTEM_MESSAGE>"}
+{"step_index":1748,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T20:35:10Z","content":"Все тесты успешно пройдены."}
+"@
+$wdStillDoneState = Get-TranscriptWatchdogState -TailText $wdStillDoneTail -TruncatedStart $false
+if ($null -eq $wdStillDoneState.DoneStep -or $wdStillDoneState.DoneStep.step_index -ne 1748 -or $wdStillDoneState.HasPendingBgTasks) {
+    Write-Error "Watchdog не завершил ход после реального 'finished with result' вслед за 'still running'!"
+    exit 1
+}
+
 $guiSrcWatchdog = [System.IO.File]::ReadAllText($guiPs1, [System.Text.Encoding]::UTF8)
 $waitMatch = [regex]::Match($guiSrcWatchdog, '\$waitingBgPattern\s*=\s*''([^'']+)''')
 if (-not $waitMatch.Success) {
@@ -2397,6 +2438,34 @@ try {
         $pInfoText = [System.Windows.Documents.TextRange]::new($rtBlocks[$blocksBeforeRt + 1].ContentStart, $rtBlocks[$blocksBeforeRt + 1].ContentEnd).Text.Trim()
         if ($pAnswer -ne "Финальный текст ответа." -or $pTimeText -ne "⏱️ Время ответа: 12.4 сек" -or $pInfoText -ne "[ИНФО] Проверка статуса") {
             Write-Error "Текст абзацев склеился или исказился: Answer='$pAnswer', Time='$pTimeText', Info='$pInfoText'"
+            exit 1
+        }
+
+        # 31.7. Регрессия округления минут (816.6 сек -> 13 мин 36.6 сек и 13м 36.6с, без банковского округления вверх до 14м)
+        $fmtPairs = @(
+            @{ Sec = 816.6;  Long = "13 мин 36.6 сек"; Short = "13м 36.6с" },
+            @{ Sec = 810.0;  Long = "13 мин 30 сек";   Short = "13м 30с" },
+            @{ Sec = 119.96; Long = "2 мин 0 сек";     Short = "2м 0с" },
+            @{ Sec = 59.96;  Long = "1 мин 0 сек";     Short = "1м 0с" }
+        )
+        foreach ($fp in $fmtPairs) {
+            $gotLong = Format-ElapsedText -Seconds $fp.Sec
+            $gotShort = Format-ElapsedText -Seconds $fp.Sec -Compact
+            if ($gotLong -ne $fp.Long -or $gotShort -ne $fp.Short) {
+                Write-Error "Ошибка форматирования длительности для $($fp.Sec)с: Long='$gotLong' (ожидалось '$($fp.Long)'), Short='$gotShort' (ожидалось '$($fp.Short)')"
+                exit 1
+            }
+        }
+        $rtLongDoc = [System.Windows.Documents.FlowDocument]::new()
+        Append-ResponseTime -Seconds 816.6 -Document $rtLongDoc
+        $rtLongBlock = @($rtLongDoc.Blocks)[0]
+        $rtLongText = [System.Windows.Documents.TextRange]::new($rtLongBlock.ContentStart, $rtLongBlock.ContentEnd).Text.Trim()
+        if ($rtLongText -ne "⏱️ Время ответа: 13 мин 36.6 сек") {
+            Write-Error "Append-ResponseTime(816.6) вернул '$rtLongText' вместо '⏱️ Время ответа: 13 мин 36.6 сек'!"
+            exit 1
+        }
+        if ([regex]::IsMatch($guiSrcWatchdog, '\[int\]\(\$(?:doneSec|totalSec|diffSec)\s*/\s*60\)')) {
+            Write-Error "В AntigravityGUI.ps1 осталось не-Floor приведение `[int](... / 60)`, дающее +1 минуту при >=30с!"
             exit 1
         }
     } finally {

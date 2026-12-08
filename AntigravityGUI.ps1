@@ -6218,16 +6218,43 @@ function Test-TranscriptIdMatch {
     return ($Left -eq $Right -or $Left.EndsWith("/$Right") -or $Right.EndsWith("/$Left"))
 }
 
+function Get-MatchingPendingTaskKeys {
+    param(
+        [Parameter(Mandatory=$true)]$PendingTasks,
+        [string]$TargetId
+    )
+    if ([string]::IsNullOrWhiteSpace($TargetId)) { return @() }
+    $keys = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in @($PendingTasks.Keys)) {
+        if (Test-TranscriptIdMatch -Left $k -Right $TargetId) {
+            [void]$keys.Add($k)
+        }
+    }
+    return $keys.ToArray()
+}
+
 function Remove-PendingTranscriptTask {
     param(
         [Parameter(Mandatory=$true)]$PendingTasks,
         [string]$TargetId
     )
+    foreach ($k in (Get-MatchingPendingTaskKeys -PendingTasks $PendingTasks -TargetId $TargetId)) {
+        [void]$PendingTasks.Remove($k)
+    }
+}
+
+function Set-PendingTranscriptTaskActive {
+    param(
+        [Parameter(Mandatory=$true)]$PendingTasks,
+        [string]$TargetId,
+        [int]$LaunchIdx
+    )
     if ([string]::IsNullOrWhiteSpace($TargetId)) { return }
-    foreach ($k in @($PendingTasks.Keys)) {
-        if (Test-TranscriptIdMatch -Left $k -Right $TargetId) {
-            [void]$PendingTasks.Remove($k)
-        }
+    if ((Get-MatchingPendingTaskKeys -PendingTasks $PendingTasks -TargetId $TargetId).Count -gt 0) { return }
+    $PendingTasks[$TargetId] = [pscustomobject]@{
+        LaunchIdx      = $LaunchIdx
+        IsTimer        = $false
+        TimerCondition = $null
     }
 }
 
@@ -6325,6 +6352,8 @@ function Get-TranscriptWatchdogState {
                 $doneTid = $Matches[1].Trim()
                 if ($stepContent -match '(?m)^Status:\s*(?:DONE|COMPLETED|FAILED|CANCELLED|CANCELED|KILLED|STOPPED)\b') {
                     Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $doneTid
+                } elseif ($stepContent -match '(?m)^Status:\s*(?:RUNNING|PENDING|STARTING|IN_PROGRESS|QUEUED)\b') {
+                    Set-PendingTranscriptTaskActive -PendingTasks $pendingTasks -TargetId $doneTid -LaunchIdx $i
                 }
             }
         } elseif ($stepObj.type -eq "SYSTEM_MESSAGE") {
@@ -6338,12 +6367,37 @@ function Get-TranscriptWatchdogState {
                 $pendingScheduleMeta.Clear()
                 continue
             }
-            $finishedIds = [System.Collections.Generic.List[string]]::new()
+            $isStillRunningNotice = ($stepContent -match '(?m)(?:^|content=)Background command is still running after\b')
+            $senderIds = [System.Collections.Generic.List[string]]::new()
+            $wakeupIds = [System.Collections.Generic.List[string]]::new()
             foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
-                [void]$finishedIds.Add($m.Groups[1].Value.Trim())
+                $sid = $m.Groups[1].Value.Trim()
+                [void]$senderIds.Add($sid)
+                [void]$wakeupIds.Add($sid)
             }
+            $finishedIds = [System.Collections.Generic.List[string]]::new()
             foreach ($m in [regex]::Matches($stepContent, 'Task id "([^"]+)" (?:finished|was cancel(?:l)?ed) with result:')) {
-                [void]$finishedIds.Add($m.Groups[1].Value.Trim())
+                $ftid = $m.Groups[1].Value.Trim()
+                [void]$finishedIds.Add($ftid)
+                [void]$wakeupIds.Add($ftid)
+            }
+            if ($isStillRunningNotice) {
+                # Промежуточное уведомление NotificationTimeoutSeconds ("still running after Xs") не завершает задачу:
+                # удерживаем её в pendingTasks, даже если запуск ушёл за пределы хвоста транскрипта.
+                foreach ($sid in $senderIds) {
+                    if ($sid -match '(?:^|/)task-\d+$') {
+                        Set-PendingTranscriptTaskActive -PendingTasks $pendingTasks -TargetId $sid -LaunchIdx $i
+                    }
+                }
+            } else {
+                foreach ($sid in $senderIds) {
+                    foreach ($k in (Get-MatchingPendingTaskKeys -PendingTasks $pendingTasks -TargetId $sid)) {
+                        if ($pendingTasks[$k].IsTimer) {
+                            [void]$finishedIds.Add($sid)
+                            break
+                        }
+                    }
+                }
             }
             foreach ($fid in $finishedIds) {
                 Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $fid
@@ -6361,8 +6415,8 @@ function Get-TranscriptWatchdogState {
                     }
                     continue
                 }
-                foreach ($fid in $finishedIds) {
-                    if (Test-TranscriptIdMatch -Left $fid -Right $info.TimerCondition) {
+                foreach ($wid in $wakeupIds) {
+                    if (Test-TranscriptIdMatch -Left $wid -Right $info.TimerCondition) {
                         [void]$pendingTasks.Remove($k)
                         break
                     }
@@ -7762,18 +7816,34 @@ function Request-ManualQuotaRefresh {
     })
 }
 
+function Format-ElapsedText {
+    param(
+        [double]$Seconds,
+        [switch]$Compact,
+        [switch]$ZeroAsUnderOne
+    )
+    $rounded = [math]::Round([math]::Max(0.0, $Seconds), 1)
+    if ($rounded -ge 60.0) {
+        $m = [int][math]::Floor($rounded / 60.0)
+        $s = [math]::Round($rounded - ($m * 60), 1)
+        if ($s -ge 60.0) {
+            $m++
+            $s = 0.0
+        }
+        if ($Compact) { return "${m}м ${s}с" }
+        return "${m} мин ${s} сек"
+    }
+    if ($ZeroAsUnderOne -and $rounded -le 0.0) { return "< 1 сек" }
+    if ($Compact) { return "${rounded} с" }
+    return "${rounded} сек"
+}
+
 function Append-ResponseTime($Seconds = $null, $Document = $null, [string]$Text = $null) {
     # Единый вывод строки «Время ответа» для live-чата, ошибок и истории диалогов
     $realTimeStr = if (-not [string]::IsNullOrWhiteSpace($Text)) {
         $Text.Trim()
     } elseif ($null -ne $Seconds) {
-        if ($Seconds -ge 60) {
-            $m = [int][math]::Floor($Seconds / 60)
-            $s = [math]::Round($Seconds % 60, 1)
-            "${m} мин ${s} сек"
-        } else {
-            "${Seconds} сек"
-        }
+        Format-ElapsedText -Seconds ([double]$Seconds)
     } else {
         $null
     }
@@ -8583,15 +8653,7 @@ $global:ParseTranscriptScript = {
             } elseif ($turn.StartTime -and $turn.EndTime) {
                 try {
                     $diffSec = [math]::Round(($turn.EndTime - $turn.StartTime).TotalSeconds, 1)
-                    if ($diffSec -ge 60) {
-                        $m = [int]($diffSec / 60)
-                        $s = [math]::Round($diffSec % 60, 1)
-                        $turn.ResponseTimeStr = "${m} мин ${s} сек"
-                    } elseif ($diffSec -gt 0) {
-                        $turn.ResponseTimeStr = "${diffSec} сек"
-                    } else {
-                        $turn.ResponseTimeStr = "< 1 сек"
-                    }
+                    $turn.ResponseTimeStr = Format-ElapsedText -Seconds $diffSec -ZeroAsUnderOne
                 } catch {}
             }
         }
@@ -10675,8 +10737,8 @@ $uiTimer.Add_Tick({
     foreach ($tabItem in @($global:TabsList)) {
         if ($tabItem.SyncState -and $tabItem.SyncState.IsRunning -and $tabItem.SyncState.Stopwatch) {
             $sw = $tabItem.SyncState.Stopwatch
-            $totalSec = [math]::Floor($sw.Elapsed.TotalSeconds)
-            $m = [int]($totalSec / 60)
+            $totalSec = [int][math]::Floor($sw.Elapsed.TotalSeconds)
+            $m = [int][math]::Floor($totalSec / 60)
             $s = [int]($totalSec % 60)
             $ds = [math]::Floor($sw.Elapsed.Milliseconds / 100)
             $timeStr = '{0:D2}:{1:D2}.{2}' -f $m, $s, $ds
@@ -10921,13 +10983,7 @@ $uiTimer.Add_Tick({
                     $t.SyncState.IsRunning = $false
                     $doneSec = if ($null -ne $elapsedTotal) { [math]::Round($elapsedTotal.TotalSeconds, 1) } else { $null }
                     $doneText = if ($null -ne $doneSec) {
-                        if ($doneSec -ge 60) {
-                            $m = [int]($doneSec / 60)
-                            $s = [math]::Round($doneSec % 60, 1)
-                            "Готов к работе (выполнено за ${m}м ${s}с)"
-                        } else {
-                            "Готов к работе (выполнено за ${doneSec} с)"
-                        }
+                        "Готов к работе (выполнено за $(Format-ElapsedText -Seconds $doneSec -Compact))"
                     } else {
                         "Готов к работе"
                     }
