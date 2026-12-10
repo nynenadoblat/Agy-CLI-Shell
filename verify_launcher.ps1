@@ -2620,6 +2620,250 @@ try {
 }
 Write-Host "[OK] Окно настроек шрифтов, независимые зоны uiFonts и сохранение конфигурации валидны." -ForegroundColor Green
 
+# 34. Проверка протокола ACP (Select-AcpEffectiveMode, Parse-AcpStreamMessage, Parse-AcpElicitationSchema, интерактивные опросы, разрешения и E2E с mock ACP сервером)
+Write-Host "Проверка двустороннего протокола ACP и интерактивных карточек опросов..." -ForegroundColor Cyan
+
+# 34.1. Select-AcpEffectiveMode
+$modesWin = @(
+    [pscustomobject]@{ id = "default" },
+    [pscustomobject]@{ id = "accept-edits" },
+    [pscustomobject]@{ id = "plan" }
+)
+$modesWithAuto = @(
+    [pscustomobject]@{ id = "auto" },
+    [pscustomobject]@{ id = "default" },
+    [pscustomobject]@{ id = "plan" }
+)
+if ((Select-AcpEffectiveMode -RequestedMode "auto" -AvailableModes $modesWin) -ne "default") {
+    Write-Error "Select-AcpEffectiveMode должен переводить 'auto' в 'default', когда sandbox/auto недоступен!"
+    exit 1
+}
+if ((Select-AcpEffectiveMode -RequestedMode "auto" -AvailableModes $modesWithAuto) -ne "auto") {
+    Write-Error "Select-AcpEffectiveMode должен сохранять 'auto', если он есть в availableModes!"
+    exit 1
+}
+if ((Select-AcpEffectiveMode -RequestedMode "plan" -AvailableModes $modesWin) -ne "plan") {
+    Write-Error "Select-AcpEffectiveMode должен возвращать 'plan'!"
+    exit 1
+}
+
+# 34.2. Parse-AcpStreamMessage
+$mTok = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Привет"}}}}'
+if ($mTok.Type -ne "token" -or $mTok.Text -ne "Привет") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал agent_message_chunk!"
+    exit 1
+}
+$mThought = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"secret"}}}}'
+if ($mThought.Type -ne "thought") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал agent_thought_chunk!"
+    exit 1
+}
+$mTool = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","name":"run_command","status":"completed"}}}'
+if ($mTool.Type -ne "tool_update" -or $mTool.ToolCallId -ne "tc1" -or $mTool.Name -ne "run_command" -or $mTool.Status -ne "completed") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал tool_call_update!"
+    exit 1
+}
+$mElicit = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"elicitation/create","params":{"sessionId":"s1","toolCallId":"tc2","mode":"form","message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Q1?","oneOf":[{"const":"1","title":"A"},{"const":"2","title":"B"}]}}}},"id":"1"}'
+if ($mElicit.Type -ne "server_request" -or $mElicit.Method -ne "elicitation/create" -or $mElicit.Id -ne "1") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал elicitation/create (Id=$($mElicit.Id))!"
+    exit 1
+}
+
+# 34.3. Parse-AcpElicitationSchema + Build-AcpElicitationResponseContent (вкл. одиночный элемент multi-select в PS 5.1)
+$sampleElicitParams = ('{"message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Ветки Git?","oneOf":[{"const":"1","title":"(Recommended) Влить в master"},{"const":"2","title":"Не трогать"}]},"q1_other":{"type":"string","title":"Other","description":"Optional"},"q2":{"type":"array","title":"Тесты?","items":{"anyOf":[{"const":"1","title":"EditMode"},{"const":"2","title":"Push"}]}},"q2_other":{"type":"string","title":"Other","description":"Optional"}}}}' | ConvertFrom-Json)
+$parsedSchema = Parse-AcpElicitationSchema -Params $sampleElicitParams
+if ($parsedSchema.Questions.Count -ne 2 -or $parsedSchema.Questions[0].Kind -ne "single" -or $parsedSchema.Questions[1].Kind -ne "multi" -or $parsedSchema.Questions[0].OtherKey -ne "q1_other") {
+    Write-Error "Parse-AcpElicitationSchema некорректно разобрал вопросы/типы/OtherKey!"
+    exit 1
+}
+$builtSingleMulti = Build-AcpElicitationResponseContent -Questions $parsedSchema.Questions -SelectionsByKey @{
+    q1_other = "Свой комментарий"
+    q2       = @("1")
+}
+$builtJson = $builtSingleMulti | ConvertTo-Json -Depth 6 -Compress
+if ($builtJson -notmatch '"q2":\["1"\]' -or $builtJson -match '"q1":' -or $builtJson -notmatch '"q1_other":"Свой комментарий"') {
+    Write-Error "Build-AcpElicitationResponseContent нарушил сериализацию массивов или *_other в PS 5.1: $builtJson"
+    exit 1
+}
+
+# 34.4. Интерактивный UI-жизненный цикл New-ElicitationPollCard и New-PermissionRequestCard
+$pollTab = Add-NewTab -Title "PollUITest" -Select
+try {
+    Add-ToolStartToGroup -toolName "run_command" -Tab $pollTab -ToolCallId "call_a"
+    Add-ToolDoneToGroup -toolName "run_command" -duration 0.5 -Tab $pollTab -ToolCallId "call_a"
+    Add-ToolStartToGroup -toolName "ask_question" -Tab $pollTab -ToolCallId "call_q"
+
+    $wh1 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter1 = [hashtable]::Synchronized(@{
+        RunId = 1; RpcId = "1"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh1; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter1
+    $card1 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter1
+    if (-not $card1 -or $card1.Collectors.Count -ne 2) {
+        Write-Error "New-ElicitationPollCard не построил контролы для 2 вопросов!"
+        exit 1
+    }
+    if ($null -ne $pollTab.ActiveToolGroup) {
+        Write-Error "Prepare-ChatDocumentForInteractionCard должен был свернуть/завершить ActiveToolGroup перед опросом!"
+        exit 1
+    }
+    # Проверка Submit: выбираем 1-й radio, пишем q1_other и выбираем 2-й checkbox
+    $card1.Collectors[0].RadioButtons[0].IsChecked = $true
+    $card1.Collectors[0].OtherTextBox.Text = "Детали"
+    $card1.Collectors[1].CheckBoxes[1].IsChecked = $true
+    $card1.SubmitButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $wh1.IsSet -or -not $card1.Completed -or $pollTab.SyncState.WaitingUserInput) {
+        Write-Error "SubmitButton в New-ElicitationPollCard не разблокировал WaitHandle или не заблокировал карточку!"
+        exit 1
+    }
+    if ($inter1.Response.action -ne "accept" -or $inter1.Response.content.q1 -ne "1" -or $inter1.Response.content.q1_other -ne "Детали" -or @($inter1.Response.content.q2)[0] -ne "2") {
+        Write-Error "New-ElicitationPollCard собрал неверные ответы: $($inter1.Response | ConvertTo-Json -Depth 6 -Compress)"
+        exit 1
+    }
+    $wh1.Dispose()
+
+    # Проверка SkipButton
+    $wh2 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter2 = [hashtable]::Synchronized(@{
+        RunId = 2; RpcId = "2"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh2; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter2
+    $card2 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter2
+    $card2.SkipButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $wh2.IsSet -or $inter2.Response.action -ne "decline") {
+        Write-Error "SkipButton должен возвращать action='decline' и сигналить WaitHandle!"
+        exit 1
+    }
+    $wh2.Dispose()
+
+    # Проверка Cancel-TabActiveInteraction (имитация Стоп / закрытие вкладки, вкл. защиту от уже освобождённого WaitHandle)
+    $wh3 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter3 = [hashtable]::Synchronized(@{
+        RunId = 3; RpcId = "3"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh3; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter3
+    $card3 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter3
+    Cancel-TabActiveInteraction -Tab $pollTab -Reason "⏹ Тест отмены"
+    if (-not $wh3.IsSet -or -not $inter3.Cancelled -or -not $card3.Completed -or $pollTab.SyncState.WaitingUserInput) {
+        Write-Error "Cancel-TabActiveInteraction некорректно завершил активный опрос!"
+        exit 1
+    }
+    $wh3.Dispose()
+    # Повторный вызов после Dispose не должен падать
+    Cancel-TabActiveInteraction -Tab $pollTab -Reason "⏹ Повтор"
+
+    # Проверка New-PermissionRequestCard
+    $whPerm = [System.Threading.ManualResetEventSlim]::new($false)
+    $permParams = ('{"title":"Run git status?","options":[{"optionId":"allow_once","name":"Разрешить","kind":"allow_once"},{"optionId":"reject_once","name":"Отклонить","kind":"reject_once"}]}' | ConvertFrom-Json)
+    $interPerm = [hashtable]::Synchronized(@{
+        RunId = 4; RpcId = "4"; Method = "session/request_permission"; Params = $permParams
+        WaitHandle = $whPerm; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $interPerm
+    $permCard = New-PermissionRequestCard -Tab $pollTab -Interaction $interPerm
+    $permCard.ActionButtons[0].RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $whPerm.IsSet -or $interPerm.Response.outcome.optionId -ne "allow_once") {
+        Write-Error "New-PermissionRequestCard не выбрал allow_once при клике!"
+        exit 1
+    }
+    $whPerm.Dispose()
+} finally {
+    Close-Tab -Tab $pollTab
+}
+
+# 34.5. Сквозной интеграционный тест Start-AgentExecutionJob против локального mock ACP stdio сервера (без сети/квот)
+$mockExePath = Join-Path $launcherDir "scratch\mock_acp_server.exe"
+if (Test-Path $mockExePath) { Remove-Item $mockExePath -Force -ErrorAction SilentlyContinue }
+$mockSrc = @"
+using System;
+using System.IO;
+using System.Text;
+
+class MockAcpServer {
+    static void Main(string[] args) {
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        string line;
+        while ((line = Console.ReadLine()) != null) {
+            if (line.Contains("\"method\":\"initialize\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/new\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"mock-acp-conv-001\",\"modes\":{\"currentModeId\":\"default\",\"availableModes\":[{\"id\":\"default\"},{\"id\":\"plan\"}]}}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/set_model\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/set_mode\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/prompt\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"tc_1\",\"name\":\"ask_question\",\"status\":\"in_progress\"}}}");
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"elicit-99\",\"method\":\"elicitation/create\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"toolCallId\":\"tc_1\",\"mode\":\"form\",\"message\":\"Mock poll\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"q1\":{\"type\":\"string\",\"title\":\"Выбор?\",\"oneOf\":[{\"const\":\"1\",\"title\":\"Вариант А\"},{\"const\":\"2\",\"title\":\"Вариант Б\"}]}}}}}");
+                Console.Out.Flush();
+                string reply = Console.ReadLine();
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"tc_1\",\"name\":\"ask_question\",\"status\":\"completed\"}}}");
+                string okTxt = (reply != null && reply.Contains("\"q1\":\"2\"")) ? "Ответ принят: Вариант Б" : "Неожиданный ответ";
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"" + okTxt + "\"}}}}");
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}");
+                Console.Out.Flush();
+            }
+        }
+    }
+}
+"@
+Add-Type -TypeDefinition $mockSrc -OutputAssembly $mockExePath -OutputType ConsoleApplication
+$origAgyPathForMock = $defaultAgyPath
+$mockTab = Add-NewTab -Title "MockAcpE2E" -Select
+try {
+    $defaultAgyPath = $mockExePath
+    Start-AgentExecutionJob -Tab $mockTab -Prompt "Тест опроса" -Workspace $launcherDir -Model "gemini-4-hydrogen-low" -Mode "auto" -Effort "auto" -SkipPerms $true
+    $swMock = [System.Diagnostics.Stopwatch]::StartNew()
+    $mockTokens = [System.Text.StringBuilder]::new()
+    $mockDone = $false
+    $mockElicited = $false
+    $mockErr = $null
+
+    while ($swMock.ElapsedMilliseconds -lt 15000 -and -not $mockDone -and -not $mockErr) {
+        $qItem = $null
+        while ($mockTab.SyncState.Queue.TryDequeue([ref]$qItem)) {
+            if ($qItem.RunId -ne $mockTab.SyncState.RunId) { continue }
+            switch ($qItem.Type) {
+                "conversation_id" { $mockTab.ConversationId = $qItem.Id }
+                "tool_start"      { Add-ToolStartToGroup -toolName $qItem.Name -Tab $mockTab -ToolCallId $qItem.ToolCallId }
+                "tool_done"       { Add-ToolDoneToGroup -toolName $qItem.Name -duration $qItem.Duration -Tab $mockTab -ToolCallId $qItem.ToolCallId }
+                "elicitation" {
+                    $mockCard = New-ElicitationPollCard -Tab $mockTab -Interaction $qItem.Interaction
+                    $mockCard.Collectors[0].RadioButtons[1].IsChecked = $true
+                    $mockCard.SubmitButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+                    $mockElicited = $true
+                }
+                "token" { [void]$mockTokens.Append($qItem.Text) }
+                "error" { $mockErr = $qItem.Message }
+                "done"  { $mockDone = $true }
+            }
+        }
+        Start-Sleep -Milliseconds 30
+    }
+
+    if (-not $mockElicited -or -not $mockDone -or $mockErr -or $mockTokens.ToString() -ne "Ответ принят: Вариант Б" -or $mockTab.ConversationId -ne "mock-acp-conv-001") {
+        Write-Error "Mock ACP E2E тест не прошёл! elicited=$mockElicited done=$mockDone err=$mockErr conv=$($mockTab.ConversationId) text='$($mockTokens.ToString())'"
+        exit 1
+    }
+} finally {
+    $defaultAgyPath = $origAgyPathForMock
+    Close-Tab -Tab $mockTab
+    if (Test-Path $mockExePath) { Remove-Item $mockExePath -Force -ErrorAction SilentlyContinue }
+}
+Write-Host "[OK] Протокол ACP, интерактивные опросы, карточки разрешений и mock E2E-поток валидны." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {
