@@ -2864,6 +2864,162 @@ try {
 }
 Write-Host "[OK] Протокол ACP, интерактивные опросы, карточки разрешений и mock E2E-поток валидны." -ForegroundColor Green
 
+# 35. Тесты контекстного меню ссылок ПКМ и inline-кнопки копирования
+Write-Host "Тестирование контекстного меню ссылок (ПКМ) и inline-кнопки копирования..." -ForegroundColor Yellow
+
+$linkTestUrl = "https://id.atlassian.com/manage-profile/security/api-tokens"
+$linkImgUrl = "https://example.com/preview.png?v=1"
+$linkTestMd = "Ссылка [Atlassian]($linkTestUrl) и файл [Program.cs](file:///C:/repo/Program.cs) и картинка ![pic]($linkImgUrl) и без-слэша [root](https://example.com)."
+$linkInlines = @(Parse-InlineMarkdownRuns -LineText $linkTestMd -FontSize 13.0)
+
+$parsedHls = @($linkInlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] })
+$parsedBadges = @($linkInlines | Where-Object {
+    $_ -is [System.Windows.Documents.InlineUIContainer] -and
+    $_.Child -is [System.Windows.Controls.Border] -and
+    $_.Child.Tag -and
+    $_.Child.Tag.PSObject.Properties['IsCopyBadge'] -and
+    $_.Child.Tag.IsCopyBadge
+})
+
+if ($parsedHls.Count -ne 4) {
+    Write-Error "Ожидалось 4 Hyperlink в markdown-разборе, получено $($parsedHls.Count)!"
+    exit 1
+}
+if ($parsedBadges.Count -ne 3) {
+    Write-Error "Ожидалось ровно 3 inline-кнопки копирования (только для https?:// ссылок, не для file://), получено $($parsedBadges.Count)!"
+    exit 1
+}
+
+$rootHl = $parsedHls | Where-Object { $_.ToolTip -eq "https://example.com" } | Select-Object -First 1
+if (-not $rootHl -or (Get-ChatHyperlinkInfo $rootHl).Target -ne "https://example.com") {
+    Write-Error "Get-ChatHyperlinkInfo должен сохранять точный оригинальный URL без добавления лишнего слэша!"
+    exit 1
+}
+
+# Тест клика по inline-кнопке копирования и масштабирования шрифта
+$firstBadgeBorder = $parsedBadges[0].Child
+[System.Windows.Clipboard]::Clear()
+$badgeClickOk = Invoke-ChatCopyBadgeClick -BadgeBorder $firstBadgeBorder
+$clipAfterBadge = [System.Windows.Clipboard]::GetText()
+$badgeOrigFont = [double]$firstBadgeBorder.Tag.TextBlock.FontSize
+if (-not $badgeClickOk -or $clipAfterBadge -ne $linkTestUrl -or -not $firstBadgeBorder.Tag.Copied -or $firstBadgeBorder.Tag.TextBlock.Text -ne "✔") {
+    Write-Error "Клик по inline-кнопке копирования не скопировал URL или не обновил индикатор ✔! ok=$badgeClickOk clip='$clipAfterBadge'"
+    exit 1
+}
+if ($firstBadgeBorder.Tag.Timer) {
+    $firstBadgeBorder.Tag.Timer.Stop()
+    $firstBadgeBorder.Tag.Timer = $null
+}
+Shift-InlineFontSizeRecursive -Inlines $linkInlines -Delta 4.0
+if ([double]$firstBadgeBorder.Tag.TextBlock.FontSize -le $badgeOrigFont) {
+    Write-Error "Shift-InlineFontSizeRecursive не масштабировал размер шрифта inline-кнопки копирования!"
+    exit 1
+}
+
+# Проверка инициализации ContextMenu на $txtChatLog и реального layout/hit-test в RichTextBox
+if (-not ($txtChatLog.ContextMenu -is [System.Windows.Controls.ContextMenu])) {
+    Write-Error "У TxtChatLog должен быть инициализирован ContextMenu!"
+    exit 1
+}
+
+$testRtb = [System.Windows.Controls.RichTextBox]::new()
+$testRtb.Width = 700
+$testRtb.Height = 200
+$testRtb.IsReadOnly = $true
+$testRtb.IsDocumentEnabled = $true
+$testRtb.FontSize = 13.0
+$testRtb.Document = [System.Windows.Documents.FlowDocument]::new()
+$testRtb.Document.PagePadding = [System.Windows.Thickness]::new(0)
+$testPara = [System.Windows.Documents.Paragraph]::new()
+$testPara.Inlines.Add([System.Windows.Documents.Run]::new("Обычный текст до ссылки "))
+$rtbInlines = @(Parse-InlineMarkdownRuns -LineText "Откройте [Atlassian]($linkTestUrl) или [ini](file:///C:/Windows/win.ini)" -FontSize 13.0)
+foreach ($ri in $rtbInlines) { $testPara.Inlines.Add($ri) }
+$imgHlTest = New-ChatImageHyperlink -LinkText "shot.png" -ImagePath "C:\temp\shot.png" -DisplayTitle "Снимок"
+$testPara.Inlines.Add([System.Windows.Documents.Run]::new(" "))
+$testPara.Inlines.Add($imgHlTest)
+$testRtb.Document.Blocks.Add($testPara)
+
+$testRtb.Measure([System.Windows.Size]::new(700, 200))
+$testRtb.Arrange([System.Windows.Rect]::new(0, 0, 700, 200))
+$testRtb.UpdateLayout()
+
+$rtbHls = @($rtbInlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] })
+$webHl = $rtbHls[0]
+$fileHl = $rtbHls[1]
+$webRun = $webHl.Inlines | Select-Object -First 1
+$fileRun = $fileHl.Inlines | Select-Object -First 1
+$rtbBadge = ($rtbInlines | Where-Object { $_ -is [System.Windows.Documents.InlineUIContainer] } | Select-Object -First 1).Child
+
+# Hit-test по координатам текста внутри Hyperlink
+$charRect = $webRun.ContentStart.GetCharacterRect([System.Windows.Documents.LogicalDirection]::Forward)
+$hitPt = [System.Windows.Point]::new($charRect.Left + 2.0, ($charRect.Top + $charRect.Bottom) / 2.0)
+$hitElemByPt = Get-ChatLinkTargetAtPoint -RichTextBox $testRtb -Point $hitPt
+if (-not $hitElemByPt -or -not [object]::ReferenceEquals($hitElemByPt, $webHl)) {
+    Write-Error "Get-ChatLinkTargetAtPoint не определил Hyperlink по координатам GetPositionFromPoint!"
+    exit 1
+}
+
+# Динамическое меню ПКМ на веб-ссылке + имитация клика "Копировать ссылку"
+$ctxMenuTest = [System.Windows.Controls.ContextMenu]::new()
+$openedWeb = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $webRun -Point $hitPt
+$webHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedWeb -or ($webHeaders -notcontains "📋 Копировать ссылку") -or ($webHeaders -notcontains "🌐 Открыть в браузере") -or ($webHeaders -notcontains "☑ Выделить всё")) {
+    Write-Error "Меню ПКМ для веб-ссылки собрано неверно: $($webHeaders -join ' | ')"
+    exit 1
+}
+$miCopyWeb = $ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -eq "📋 Копировать ссылку" } | Select-Object -First 1
+[System.Windows.Clipboard]::Clear()
+$miCopyWeb.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent))
+if ([System.Windows.Clipboard]::GetText() -ne $linkTestUrl) {
+    Write-Error "Клик по '📋 Копировать ссылку' в меню ПКМ не скопировал URL! Буфер='$([System.Windows.Clipboard]::GetText())'"
+    exit 1
+}
+
+# Меню ПКМ на inline-бейдже копирования
+$openedBadgeMenu = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $rtbBadge.Child
+$badgeMenuHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedBadgeMenu -or ($badgeMenuHeaders -notcontains "📋 Копировать ссылку")) {
+    Write-Error "Меню ПКМ на inline-бейдже должно предлагать копирование ссылки: $($badgeMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Меню ПКМ на file:// ссылке и ссылке просмотрщика изображений
+$openedFile = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $fileRun
+$fileHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedFile -or ($fileHeaders -notcontains "📋 Копировать путь") -or ($fileHeaders -notcontains "📂 Открыть файл") -or ($fileHeaders -notcontains "📁 Показать в папке (Проводник)")) {
+    Write-Error "Меню ПКМ для file:// ссылки собрано неверно: $($fileHeaders -join ' | ')"
+    exit 1
+}
+
+$imgRunTest = $imgHlTest.Inlines | Select-Object -First 1
+$openedImg = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $imgRunTest
+$imgHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedImg -or ($imgHeaders -notcontains "🖼️ Открыть просмотрщик изображений")) {
+    Write-Error "Меню ПКМ для ссылки на картинку должно предлагать просмотрщик: $($imgHeaders -join ' | ')"
+    exit 1
+}
+
+# Меню ПКМ при выделении обычного текста + защита вложенного ContextMenu
+$plainRun = $testPara.Inlines | Select-Object -First 1
+$testRtb.Selection.Select($plainRun.ContentStart, $plainRun.ContentEnd)
+$openedSel = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $plainRun
+$selHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedSel -or ($selHeaders -notcontains "📋 Копировать") -or ($selHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ для выделенного текста собрано неверно: $($selHeaders -join ' | ')"
+    exit 1
+}
+
+$innerOwnedBorder = [System.Windows.Controls.Border]::new()
+$innerOwnedBorder.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+$innerOwnedChild = [System.Windows.Controls.TextBlock]::new()
+$innerOwnedBorder.Child = $innerOwnedChild
+if (Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $innerOwnedChild) {
+    Write-Error "Update-TxtChatLogContextMenu не должен перехватывать элементы с собственным ContextMenu!"
+    exit 1
+}
+[System.Windows.Clipboard]::Clear()
+Write-Host "[OK] Контекстное меню ссылок ПКМ и inline-кнопка копирования валидны." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {

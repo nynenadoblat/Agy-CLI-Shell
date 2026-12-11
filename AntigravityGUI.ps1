@@ -3419,6 +3419,15 @@ function Shift-InlineFontSizeRecursive($Inlines, [double]$Delta) {
         if ($localFs -ne $unset -and [double]$localFs -gt 2.0) {
             $inl.FontSize = [math]::Max(8.0, [math]::Min(44.0, [double]$localFs + $Delta))
         }
+        if ($inl -is [System.Windows.Documents.InlineUIContainer] -and $inl.Child -is [System.Windows.FrameworkElement] -and $inl.Child.Tag) {
+            $tag = $inl.Child.Tag
+            $isBadgeProp = $tag.PSObject.Properties['IsCopyBadge']
+            $tbProp = $tag.PSObject.Properties['TextBlock']
+            if ($isBadgeProp -and $isBadgeProp.Value -and $tbProp -and $tbProp.Value) {
+                $tb = $tbProp.Value
+                $tb.FontSize = [math]::Max(8.0, [math]::Min(36.0, [double]$tb.FontSize + ($Delta * 0.78)))
+            }
+        }
         if ($inl -is [System.Windows.Documents.Span] -and $inl.Inlines) {
             Shift-InlineFontSizeRecursive $inl.Inlines $Delta
         }
@@ -4193,6 +4202,477 @@ function Convert-LatexInline {
     return $s
 }
 
+function Set-ClipboardTextSafe {
+    <# Копирует текст в буфер обмена Windows без выброса COMException на UI-потоке. #>
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    try {
+        [System.Windows.Clipboard]::SetText($Text)
+        return $true
+    } catch {
+        try {
+            [System.Windows.Clipboard]::SetDataObject($Text, $false)
+            return $true
+        } catch {
+            return $false
+        }
+    }
+}
+
+function Invoke-ChatCopyBadgeClick {
+    <# Обрабатывает клик по мини-кнопке копирования ссылки и показывает краткое подтверждение ✔. #>
+    param($BadgeBorder)
+    if (-not $BadgeBorder -or -not $BadgeBorder.Tag) { return $false }
+    $tag = $BadgeBorder.Tag
+    $urlProp = $tag.PSObject.Properties['Url']
+    if (-not $urlProp -or [string]::IsNullOrWhiteSpace([string]$urlProp.Value)) { return $false }
+
+    $copied = Set-ClipboardTextSafe -Text ([string]$urlProp.Value)
+    if (-not $copied) { return $false }
+
+    $tbProp = $tag.PSObject.Properties['TextBlock']
+    $tb = if ($tbProp) { $tbProp.Value } else { $null }
+
+    if ($tag.Timer) {
+        try { $tag.Timer.Stop() } catch {}
+        $tag.Timer = $null
+    }
+
+    $tag.Copied = $true
+    if ($tb) {
+        $tb.Text = "✔"
+        $tb.Foreground = Get-CachedBrush "#3FB950"
+    }
+    $BadgeBorder.Background = Get-CachedBrush "#1B3324"
+    $BadgeBorder.BorderBrush = Get-CachedBrush "#3FB950"
+
+    try {
+        $timer = [System.Windows.Threading.DispatcherTimer]::new()
+        $timer.Interval = [TimeSpan]::FromMilliseconds(1400)
+        $targetBorder = $BadgeBorder
+        $targetTag = $tag
+        $targetTb = $tb
+        $timer.Add_Tick({
+            param($s, $ev)
+            try { $s.Stop() } catch {}
+            if ($targetTag) {
+                $targetTag.Timer = $null
+                $targetTag.Copied = $false
+            }
+            if ($targetTb) {
+                $targetTb.Text = "📋"
+                $targetTb.Foreground = Get-CachedBrush "#8B949E"
+            }
+            if ($targetBorder) {
+                $targetBorder.Background = Get-CachedBrush "#232A34"
+                $targetBorder.BorderBrush = Get-CachedBrush "#38414E"
+            }
+        }.GetNewClosure())
+        $tag.Timer = $timer
+        $timer.Start()
+    } catch {}
+
+    return $true
+}
+
+function New-ChatLinkCopyBadge {
+    <# Создает компактную inline-кнопку копирования рядом с веб-ссылкой в чате. #>
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [double]$FontSize = 13.0
+    )
+
+    $badgeBorder = [System.Windows.Controls.Border]::new()
+    $badgeBorder.Background = Get-CachedBrush "#232A34"
+    $badgeBorder.BorderBrush = Get-CachedBrush "#38414E"
+    $badgeBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $badgeBorder.CornerRadius = (New-ThemeCorner 3)
+    $badgeBorder.Padding = [System.Windows.Thickness]::new(3, 0, 3, 0)
+    $badgeBorder.Margin = [System.Windows.Thickness]::new(4, 0, 1, 0)
+    $badgeBorder.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $badgeBorder.Cursor = [System.Windows.Input.Cursors]::Hand
+    $badgeBorder.ToolTip = "Копировать ссылку:`r`n$Url"
+
+    $tb = [System.Windows.Controls.TextBlock]::new()
+    $tb.Text = "📋"
+    $tb.FontSize = [math]::Max(9.0, [math]::Round($FontSize * 0.78))
+    $tb.Foreground = Get-CachedBrush "#8B949E"
+    $tb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $tb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+    $badgeBorder.Child = $tb
+
+    $badgeBorder.Tag = [pscustomobject]@{
+        IsCopyBadge = $true
+        Url         = $Url
+        TextBlock   = $tb
+        Copied      = $false
+        Timer       = $null
+    }
+
+    $badgeBorder.Add_MouseEnter({
+        param($s, $e)
+        if ($s.Tag -and -not $s.Tag.Copied) {
+            $s.Background = Get-CachedBrush "#2E3846"
+            $s.BorderBrush = Get-CachedBrush "#58A6FF"
+            if ($s.Tag.TextBlock) { $s.Tag.TextBlock.Foreground = Get-CachedBrush "#E6EDF3" }
+        }
+    })
+    $badgeBorder.Add_MouseLeave({
+        param($s, $e)
+        if ($s.Tag -and -not $s.Tag.Copied) {
+            $s.Background = Get-CachedBrush "#232A34"
+            $s.BorderBrush = Get-CachedBrush "#38414E"
+            if ($s.Tag.TextBlock) { $s.Tag.TextBlock.Foreground = Get-CachedBrush "#8B949E" }
+        }
+    })
+    $badgeBorder.Add_PreviewMouseLeftButtonDown({
+        param($s, $e)
+        if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Left) {
+            $e.Handled = $true
+            [void](Invoke-ChatCopyBadgeClick -BadgeBorder $s)
+        }
+    })
+
+    $uic = [System.Windows.Documents.InlineUIContainer]::new($badgeBorder)
+    $uic.BaselineAlignment = [System.Windows.BaselineAlignment]::Center
+    return $uic
+}
+
+function New-ChatWebHyperlink {
+    <# Создает кликабельный Hyperlink для http/https или file ссылки (с fallback Run при невалидном URI). #>
+    param(
+        [Parameter(Mandatory=$true)][string]$DisplayText,
+        [Parameter(Mandatory=$true)][string]$Url,
+        [string]$FallbackColor = "#4FC1FF",
+        [bool]$FallbackUnderline = $true
+    )
+
+    try {
+        $hl = [System.Windows.Documents.Hyperlink]::new()
+        $hl.NavigateUri = [System.Uri]::new($Url)
+        $hl.Inlines.Add([System.Windows.Documents.Run]::new($DisplayText))
+        $hl.Foreground = Get-CachedBrush "#4FC1FF"
+        $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
+        $hl.ToolTip = $Url
+        $hl.Cursor = [System.Windows.Input.Cursors]::Hand
+        $hl.Tag = [pscustomobject]@{ Url = $Url }
+        $hl.Add_RequestNavigate({
+            param($s, $e)
+            $e.Handled = $true
+            try {
+                $targetUrl = if ($s.Tag -and $s.Tag.PSObject.Properties['Url'] -and $s.Tag.Url) { [string]$s.Tag.Url } elseif ($e.Uri) { $e.Uri.AbsoluteUri } else { "" }
+                if ($targetUrl -and $targetUrl -notmatch '\.exe($|\?)') {
+                    Start-Process $targetUrl
+                }
+            } catch {}
+        })
+        return $hl
+    } catch {
+        $run = [System.Windows.Documents.Run]::new($DisplayText)
+        $run.Foreground = Get-CachedBrush $FallbackColor
+        if ($FallbackUnderline) {
+            $run.TextDecorations = [System.Windows.TextDecorations]::Underline
+        }
+        return $run
+    }
+}
+
+function Get-AncestorChatLinkElement {
+    <# Поднимается по логическому/визуальному дереву до Hyperlink или inline-бейджа копирования ссылки. #>
+    param($Node, $StopAt = $null)
+    $curr = $Node
+    $depth = 0
+    while ($curr -and $depth -lt 32) {
+        if ($StopAt -and [object]::ReferenceEquals($curr, $StopAt)) { break }
+        if ($curr -is [System.Windows.Documents.Hyperlink]) { return $curr }
+        if ($curr -is [System.Windows.Controls.Border] -and $curr.Tag) {
+            $badgeProp = $curr.Tag.PSObject.Properties['IsCopyBadge']
+            if ($badgeProp -and $badgeProp.Value) { return $curr }
+        }
+        if ($curr -is [System.Windows.FrameworkContentElement]) {
+            $curr = $curr.Parent
+        } elseif ($curr -is [System.Windows.Media.Visual] -or $curr -is [System.Windows.Media.Media3D.Visual3D]) {
+            $next = [System.Windows.Media.VisualTreeHelper]::GetParent($curr)
+            if (-not $next -and $curr -is [System.Windows.FrameworkElement]) {
+                $next = $curr.Parent
+            }
+            $curr = $next
+        } elseif ($curr -is [System.Windows.FrameworkElement]) {
+            $curr = $curr.Parent
+        } else {
+            break
+        }
+        $depth++
+    }
+    return $null
+}
+
+function Test-HasInnerContextMenuOwner {
+    <# Проверяет, принадлежит ли событие вложенному элементу со своим ContextMenu. #>
+    param($Node, $StopAt = $null)
+    $curr = $Node
+    $depth = 0
+    while ($curr -and $depth -lt 32) {
+        if ($StopAt -and [object]::ReferenceEquals($curr, $StopAt)) { return $false }
+        if ($curr -is [System.Windows.FrameworkElement] -and $curr.ContextMenu) { return $true }
+        if ($curr -is [System.Windows.FrameworkContentElement]) {
+            if ($curr.ContextMenu) { return $true }
+            $curr = $curr.Parent
+        } elseif ($curr -is [System.Windows.Media.Visual] -or $curr -is [System.Windows.Media.Media3D.Visual3D]) {
+            $next = [System.Windows.Media.VisualTreeHelper]::GetParent($curr)
+            if (-not $next -and $curr -is [System.Windows.FrameworkElement]) { $next = $curr.Parent }
+            $curr = $next
+        } elseif ($curr -is [System.Windows.FrameworkElement]) {
+            $curr = $curr.Parent
+        } else {
+            break
+        }
+        $depth++
+    }
+    return $false
+}
+
+function Get-ChatHyperlinkInfo {
+    <# Извлекает URL/путь и метаданные ссылки из Hyperlink или inline-бейджа копирования. #>
+    param($LinkOrElement)
+    if (-not $LinkOrElement) { return $null }
+
+    $rawTarget = ""
+    $localPath = ""
+    $title = ""
+    $isImageViewer = $false
+    $displayText = ""
+
+    if ($LinkOrElement -is [System.Windows.Documents.Hyperlink]) {
+        $sb = [System.Text.StringBuilder]::new()
+        foreach ($inl in $LinkOrElement.Inlines) {
+            if ($inl -is [System.Windows.Documents.Run]) {
+                [void]$sb.Append($inl.Text)
+            }
+        }
+        $displayText = $sb.ToString()
+        if ($LinkOrElement.Tag) {
+            $tag = $LinkOrElement.Tag
+            $urlProp = $tag.PSObject.Properties['Url']
+            $pathProp = $tag.PSObject.Properties['Path']
+            $titleProp = $tag.PSObject.Properties['Title']
+            if ($urlProp -and $urlProp.Value) {
+                $rawTarget = [string]$urlProp.Value
+            } elseif ($pathProp -and $pathProp.Value) {
+                $localPath = [string]$pathProp.Value
+                $rawTarget = $localPath
+                $isImageViewer = $true
+            }
+            if ($titleProp -and $titleProp.Value) {
+                $title = [string]$titleProp.Value
+            }
+        }
+        if (-not $rawTarget -and $LinkOrElement.NavigateUri) {
+            $rawTarget = if ($LinkOrElement.NavigateUri.OriginalString) {
+                $LinkOrElement.NavigateUri.OriginalString
+            } else {
+                $LinkOrElement.NavigateUri.AbsoluteUri
+            }
+        }
+    } elseif ($LinkOrElement.Tag) {
+        $urlProp = $LinkOrElement.Tag.PSObject.Properties['Url']
+        if ($urlProp -and $urlProp.Value) {
+            $rawTarget = [string]$urlProp.Value
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($rawTarget)) { return $null }
+
+    $isWeb = ($rawTarget -match '^https?://')
+    if (-not $isWeb -and -not $localPath) {
+        if ($rawTarget -match '^file://') {
+            try { $localPath = ([System.Uri]::new($rawTarget)).LocalPath } catch {}
+        } else {
+            $localPath = $rawTarget
+        }
+    }
+    if (-not $title) { $title = $displayText }
+
+    return [pscustomobject]@{
+        Target        = $rawTarget
+        DisplayText   = $displayText
+        Title         = $title
+        IsWeb         = $isWeb
+        IsImageViewer = $isImageViewer
+        LocalPath     = $localPath
+    }
+}
+
+function Get-ChatLinkTargetAtPoint {
+    <# Находит Hyperlink или inline-бейдж ссылки под координатами/источником события в RichTextBox. #>
+    param(
+        $RichTextBox,
+        $OriginalSource = $null,
+        $Point = $null
+    )
+
+    if ($OriginalSource) {
+        $direct = Get-AncestorChatLinkElement -Node $OriginalSource -StopAt $RichTextBox
+        if ($direct) { return $direct }
+    }
+
+    if ($RichTextBox -and $Point -and $Point.X -ge 0 -and $Point.Y -ge 0) {
+        try {
+            $tp = $RichTextBox.GetPositionFromPoint($Point, $false)
+            if ($tp) {
+                $hit = Get-AncestorChatLinkElement -Node $tp.Parent -StopAt $RichTextBox
+                if ($hit) { return $hit }
+                if ($tp.Parent -isnot [System.Windows.Documents.Run]) {
+                    foreach ($dir in @([System.Windows.Documents.LogicalDirection]::Forward, [System.Windows.Documents.LogicalDirection]::Backward)) {
+                        $ctx = $tp.GetPointerContext($dir)
+                        if ($ctx -eq [System.Windows.Documents.TextPointerContext]::ElementStart -or
+                            $ctx -eq [System.Windows.Documents.TextPointerContext]::ElementEnd) {
+                            $adj = $tp.GetAdjacentElement($dir)
+                            $adjHit = Get-AncestorChatLinkElement -Node $adj -StopAt $RichTextBox
+                            if ($adjHit) { return $adjHit }
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    if ($RichTextBox) {
+        try {
+            if ($RichTextBox.CaretPosition) {
+                $caretHit = Get-AncestorChatLinkElement -Node $RichTextBox.CaretPosition.Parent -StopAt $RichTextBox
+                if ($caretHit) { return $caretHit }
+            }
+            if ($RichTextBox.Selection -and $RichTextBox.Selection.Start) {
+                $selHit = Get-AncestorChatLinkElement -Node $RichTextBox.Selection.Start.Parent -StopAt $RichTextBox
+                if ($selHit) { return $selHit }
+            }
+        } catch {}
+    }
+
+    return $null
+}
+
+function New-ChatContextMenuItem {
+    <# Создает MenuItem с защищенным обработчиком клика (через Tag вместо замыкания). #>
+    param(
+        [Parameter(Mandatory=$true)][string]$Header,
+        [Parameter(Mandatory=$true)][scriptblock]$OnClick,
+        $Tag = $null,
+        [string]$ToolTipText = ""
+    )
+    $mi = [System.Windows.Controls.MenuItem]::new()
+    $mi.Header = $Header
+    if ($ToolTipText) { $mi.ToolTip = $ToolTipText }
+    $mi.Tag = [pscustomobject]@{
+        Data    = $Tag
+        Handler = $OnClick
+    }
+    $mi.Add_Click({
+        param($s, $e)
+        if ($s.Tag -and $s.Tag.Handler) {
+            try { & $s.Tag.Handler $s.Tag.Data } catch {}
+        }
+    })
+    return $mi
+}
+
+function Update-TxtChatLogContextMenu {
+    <# Динамически заполняет контекстное меню ПКМ для ссылок и выделенного текста в TxtChatLog. #>
+    param(
+        [Parameter(Mandatory=$true)]$RichTextBox,
+        [Parameter(Mandatory=$true)][System.Windows.Controls.ContextMenu]$ContextMenu,
+        $OriginalSource = $null,
+        $Point = $null
+    )
+
+    if (Test-HasInnerContextMenuOwner -Node $OriginalSource -StopAt $RichTextBox) {
+        return $false
+    }
+
+    $ContextMenu.Items.Clear()
+
+    $linkElem = Get-ChatLinkTargetAtPoint -RichTextBox $RichTextBox -OriginalSource $OriginalSource -Point $Point
+    $linkInfo = Get-ChatHyperlinkInfo -LinkOrElement $linkElem
+
+    if ($linkInfo) {
+        $copyLabel = if ($linkInfo.IsWeb) { "📋 Копировать ссылку" } else { "📋 Копировать путь" }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header $copyLabel -ToolTipText $linkInfo.Target -Tag $linkInfo.Target -OnClick {
+            param($val)
+            [void](Set-ClipboardTextSafe -Text ([string]$val))
+        }))
+
+        if ($linkInfo.IsImageViewer -and $linkInfo.LocalPath) {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "🖼️ Открыть просмотрщик изображений" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo -OnClick {
+                param($info)
+                if ($info -and $info.LocalPath -and (Get-Command Show-ImageViewerWindow -ErrorAction SilentlyContinue)) {
+                    Show-ImageViewerWindow -FilePath $info.LocalPath -Title $info.Title
+                }
+            }))
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📁 Показать в папке (Проводник)" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) { [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$p`"") | Out-Null }
+            }))
+        } elseif ($linkInfo.IsWeb -and $linkInfo.Target -notmatch '\.exe($|\?)') {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "🌐 Открыть в браузере" -ToolTipText $linkInfo.Target -Tag $linkInfo.Target -OnClick {
+                param($url)
+                if ($url -and $url -notmatch '\.exe($|\?)') {
+                    Start-Process $url
+                }
+            }))
+        } elseif ($linkInfo.LocalPath -and $linkInfo.LocalPath -notmatch '\.exe($|\?)') {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📂 Открыть файл" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) {
+                    $psi = [System.Diagnostics.ProcessStartInfo]::new([string]$p)
+                    $psi.UseShellExecute = $true
+                    [System.Diagnostics.Process]::Start($psi) | Out-Null
+                }
+            }))
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📁 Показать в папке (Проводник)" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) { [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$p`"") | Out-Null }
+            }))
+        }
+    }
+
+    $selText = ""
+    try {
+        if ($RichTextBox.Selection -and $RichTextBox.Selection.Text) {
+            $selText = $RichTextBox.Selection.Text.Trim()
+        }
+    } catch {}
+
+    if ($selText.Length -gt 0) {
+        if ($ContextMenu.Items.Count -gt 0) {
+            [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+        }
+        $copySelHeader = if ($linkInfo) { "📋 Копировать выделенное" } else { "📋 Копировать" }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header $copySelHeader -Tag $selText -OnClick {
+            param($txt)
+            [void](Set-ClipboardTextSafe -Text ([string]$txt))
+        }))
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "💬 Ответить (цитировать)" -Tag $selText -OnClick {
+            param($txt)
+            if ($txt -and (Get-Command Set-ActiveQuote -ErrorAction SilentlyContinue)) {
+                Set-ActiveQuote -QuoteText ([string]$txt)
+            }
+        }))
+    }
+
+    if ($RichTextBox.Document -and $RichTextBox.Document.Blocks.Count -gt 0) {
+        if ($ContextMenu.Items.Count -gt 0) {
+            [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+        }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "☑ Выделить всё" -Tag $RichTextBox -OnClick {
+            param($rtb)
+            if ($rtb) { $rtb.SelectAll() }
+        }))
+    }
+
+    return ($ContextMenu.Items.Count -gt 0)
+}
+
 function New-ChatImageHyperlink {
     param(
         [Parameter(Mandatory=$true)][string]$LinkText,
@@ -4279,27 +4759,10 @@ function Parse-InlineMarkdownRuns {
                 $runs.Add($iconRun)
                 $runs.Add((New-ChatImageHyperlink -LinkText $dispImgLabel -ImagePath $resolvedImg -DisplayTitle $dispImgLabel))
             } elseif ($rawImgUrl -match '^https?://' -and $rawImgUrl -notmatch '\.exe($|\?)') {
-                try {
-                    $hl = [System.Windows.Documents.Hyperlink]::new()
-                    $hl.NavigateUri = [System.Uri]::new($rawImgUrl)
-                    $hl.Inlines.Add([System.Windows.Documents.Run]::new("🖼️ $dispImgLabel"))
-                    $hl.Foreground = Get-CachedBrush "#4FC1FF"
-                    $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $hl.ToolTip = $rawImgUrl
-                    $hl.Cursor = [System.Windows.Input.Cursors]::Hand
-                    $hl.Add_RequestNavigate({
-                        param($s, $e)
-                        try {
-                            if ($e.Uri.AbsoluteUri -notmatch '\.exe($|\?)') {
-                                Start-Process $e.Uri.AbsoluteUri
-                            }
-                        } catch {}
-                    })
-                    $runs.Add($hl)
-                } catch {
-                    $run = [System.Windows.Documents.Run]::new("🖼️ $dispImgLabel")
-                    $run.Foreground = Get-CachedBrush "#E2C08D"
-                    $runs.Add($run)
+                $hl = New-ChatWebHyperlink -DisplayText "🖼️ $dispImgLabel" -Url $rawImgUrl -FallbackColor "#E2C08D" -FallbackUnderline $false
+                $runs.Add($hl)
+                if ($hl -is [System.Windows.Documents.Hyperlink]) {
+                    $runs.Add((New-ChatLinkCopyBadge -Url $rawImgUrl -FontSize $FontSize))
                 }
             } else {
                 if ($null -ne $CollectedImages -and (Test-IsImageFilePath -Path $rawImgUrl)) {
@@ -4336,29 +4799,10 @@ function Parse-InlineMarkdownRuns {
                 }
                 $runs.Add((New-ChatImageHyperlink -LinkText $linkText -ImagePath $resolvedLinkImg -DisplayTitle $linkText))
             } elseif ($linkUrl -notmatch '\.exe($|\?)' -and ($linkUrl -match '^https?://' -or $linkUrl -match '^file://')) {
-                try {
-                    $hl = [System.Windows.Documents.Hyperlink]::new()
-                    $hl.NavigateUri = [System.Uri]::new($linkUrl)
-                    $hlRun = [System.Windows.Documents.Run]::new($linkText)
-                    $hl.Inlines.Add($hlRun)
-                    $hl.Foreground = Get-CachedBrush "#4FC1FF"
-                    $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $hl.ToolTip = $linkUrl
-                    $hl.Cursor = [System.Windows.Input.Cursors]::Hand
-                    $hl.Add_RequestNavigate({
-                        param($s, $e)
-                        try {
-                            if ($e.Uri.AbsoluteUri -notmatch '\.exe($|\?)') {
-                                Start-Process $e.Uri.AbsoluteUri
-                            }
-                        } catch {}
-                    })
-                    $runs.Add($hl)
-                } catch {
-                    $run = [System.Windows.Documents.Run]::new($linkText)
-                    $run.Foreground = Get-CachedBrush "#4FC1FF"
-                    $run.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $runs.Add($run)
+                $hl = New-ChatWebHyperlink -DisplayText $linkText -Url $linkUrl -FallbackColor "#4FC1FF" -FallbackUnderline $true
+                $runs.Add($hl)
+                if ($hl -is [System.Windows.Documents.Hyperlink] -and $linkUrl -match '^https?://') {
+                    $runs.Add((New-ChatLinkCopyBadge -Url $linkUrl -FontSize $FontSize))
                 }
             } else {
                 $run = [System.Windows.Documents.Run]::new($linkText)
@@ -14064,6 +14508,37 @@ if ($txtChatLog) {
     $txtChatLog.Add_PreviewMouseWheel({
         if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
             $popSelectionMenu.IsOpen = $false
+        }
+    })
+
+    $txtChatLog.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+    $txtChatLog.ContextMenu.PlacementTarget = $txtChatLog
+
+    $txtChatLog.Add_PreviewMouseRightButtonDown({
+        param($s, $e)
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Stop()
+        }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+
+    $txtChatLog.Add_ContextMenuOpening({
+        param($s, $e)
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Stop()
+        }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+        $pt = $null
+        if ($e.CursorLeft -ge 0 -and $e.CursorTop -ge 0) {
+            try { $pt = [System.Windows.Input.Mouse]::GetPosition($txtChatLog) } catch {}
+        }
+        $hasItems = Update-TxtChatLogContextMenu -RichTextBox $txtChatLog -ContextMenu $txtChatLog.ContextMenu -OriginalSource $e.OriginalSource -Point $pt
+        if (-not $hasItems) {
+            $e.Handled = $true
         }
     })
 }
