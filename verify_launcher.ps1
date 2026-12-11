@@ -732,18 +732,20 @@ foreach ($b in $testDoc.Blocks) {
     if ($b -is [System.Windows.Documents.Paragraph]) {
         if ($b.FontSize -ge 18 -and $b.FontWeight -eq [System.Windows.FontWeights]::Bold) {
             $h1Found = $true
+        } elseif ($b.BorderThickness.Left -ge 2) {
+            $quoteFound = $true
+        }
+    } elseif ($b -is [System.Windows.Documents.Table]) {
+        if ($b.RowGroups.Count -ge 1 -and $b.RowGroups[0].Rows.Count -ge 3) {
+            $tableFound = $true
         }
     } elseif ($b -is [System.Windows.Documents.BlockUIContainer]) {
         if ($b.Child -is [System.Windows.Controls.Border]) {
             $border = $b.Child
-            if ($border.BorderThickness.Left -ge 2) {
-                $quoteFound = $true
-            } elseif ($border.Height -eq 1) {
+            if ($border.Height -eq 1) {
                 $hrFound = $true
             } elseif ($border.Child -is [System.Windows.Controls.DockPanel]) {
                 $codeBlockFound = $true
-            } elseif ($border.Child -is [System.Windows.Controls.Grid]) {
-                $tableFound = $true
             }
         }
     }
@@ -754,7 +756,7 @@ if (-not $h1Found) {
     exit 1
 }
 if (-not $quoteFound) {
-    Write-Error "Append-MarkdownFormatted не создал контейнер цитаты BlockUIContainer с левой полосой!"
+    Write-Error "Append-MarkdownFormatted не создал выделяемый Paragraph цитаты с левой полосой!"
     exit 1
 }
 if (-not $codeBlockFound) {
@@ -762,7 +764,7 @@ if (-not $codeBlockFound) {
     exit 1
 }
 if (-not $tableFound) {
-    Write-Error "Append-MarkdownFormatted не создал контейнер таблицы BlockUIContainer с Grid!"
+    Write-Error "Append-MarkdownFormatted не создал выделяемую таблицу FlowDocument Table!"
     exit 1
 }
 if (-not $hrFound) {
@@ -3146,6 +3148,120 @@ if (-not $guiWatchdogSrc.Contains('$m = [int][math]::Floor($doneSec / 60)')) {
     exit 1
 }
 Write-Host "[OK] Watchdog (still running / Subagent / Cron / IsDaemon / ACP защита / Floor минут) валиден." -ForegroundColor Green
+
+# 37. Тесты выделения и функции "Ответить" внутри цитат (>), таблиц (| |) и блоков кода (```)
+Write-Host "Тестирование выделения текста, цитирования ('Ответить') и зума в цитатах, таблицах и блоках кода..." -ForegroundColor Yellow
+
+$selRtb = [System.Windows.Controls.RichTextBox]::new()
+$selRtb.Width = 720
+$selRtb.Height = 400
+$selRtb.IsReadOnly = $true
+$selRtb.IsDocumentEnabled = $true
+$selRtb.FontSize = 13.0
+$selRtb.Document = [System.Windows.Documents.FlowDocument]::new()
+
+$selMdSample = @'
+> Что не проверялось: живой [Game.unity](file:///C:/repo/Game.unity) и `Play Mode`.
+> Вторая строка цитаты.
+
+| Файл | Статус | Процент |
+| :--- | :---: | ---: |
+| Core.cs | OK | 100% |
+| [Net.cs](https://example.org/net) | Wait | 50% |
+
+```csharp
+var chunk = new ChunkData();
+Debug.Log("Ready");
+```
+'@
+Append-MarkdownFormatted -Text $selMdSample -Document $selRtb.Document -BaseColor "#D4D4D4" -FontSize 13.0
+$selRtb.Measure([System.Windows.Size]::new(720, 400))
+$selRtb.Arrange([System.Windows.Rect]::new(0, 0, 720, 400))
+$selRtb.UpdateLayout()
+
+$quotePara = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.Paragraph] -and $_.BorderThickness.Left -ge 2 } | Select-Object -First 1
+if (-not $quotePara) {
+    Write-Error "Не найден Paragraph цитаты в документе!"
+    exit 1
+}
+$selRtb.Selection.Select($quotePara.ContentStart, $quotePara.ContentEnd)
+$selectedQuoteText = $selRtb.Selection.Text.Trim()
+if (-not $selectedQuoteText.Contains("Play Mode") -or -not $selectedQuoteText.Contains("Вторая строка цитаты")) {
+    Write-Error "Текст внутри Markdown-цитаты не выделился через RichTextBox.Selection! Получено: '$selectedQuoteText'"
+    exit 1
+}
+
+# Проверка контекстного меню ПКМ по выделению и ссылке внутри цитаты
+$qHl = $quotePara.Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] } | Select-Object -First 1
+$qHlRun = $qHl.Inlines | Select-Object -First 1
+$qCtxMenu = [System.Windows.Controls.ContextMenu]::new()
+$qMenuOk = Update-TxtChatLogContextMenu -RichTextBox $selRtb -ContextMenu $qCtxMenu -OriginalSource $qHlRun
+$qMenuHeaders = @($qCtxMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $qMenuOk -or ($qMenuHeaders -notcontains "📋 Копировать путь") -or ($qMenuHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ внутри цитаты собрано неверно: $($qMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Проверка выделения текста и ссылки внутри нативной FlowDocument Table
+$tblBlock = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.Table] } | Select-Object -First 1
+if (-not $tblBlock -or $tblBlock.Columns.Count -ne 3 -or $tblBlock.RowGroups[0].Rows.Count -ne 3) {
+    Write-Error "Таблица FlowDocument.Table собрана с неверной структурой!"
+    exit 1
+}
+$cell2Para = $tblBlock.RowGroups[0].Rows[2].Cells[0].Blocks | Select-Object -First 1
+$selRtb.Selection.Select($cell2Para.ContentStart, $cell2Para.ContentEnd)
+if (-not $selRtb.Selection.Text.Contains("Net.cs")) {
+    Write-Error "Ячейка таблицы FlowDocument.Table не выделяется через RichTextBox.Selection! Получено: '$($selRtb.Selection.Text)'"
+    exit 1
+}
+$tblLink = $cell2Para.Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] } | Select-Object -First 1
+$tblLinkRun = $tblLink.Inlines | Select-Object -First 1
+$tCtxMenu = [System.Windows.Controls.ContextMenu]::new()
+$tMenuOk = Update-TxtChatLogContextMenu -RichTextBox $selRtb -ContextMenu $tCtxMenu -OriginalSource $tblLinkRun
+$tMenuHeaders = @($tCtxMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $tMenuOk -or ($tMenuHeaders -notcontains "📋 Копировать ссылку") -or ($tMenuHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ в ячейке таблицы должно предлагать и ссылку, и цитирование: $($tMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Проверка масштабирования шрифта для цитаты, таблицы и блока кода
+$origQuoteFs = $quotePara.FontSize
+$origCellFs = $cell2Para.FontSize
+Update-FlowDocumentBlocksFontSize -Blocks $selRtb.Document.Blocks -Delta 3.0
+if ($quotePara.FontSize -le $origQuoteFs -or $cell2Para.FontSize -le $origCellFs) {
+    Write-Error "Update-FlowDocumentBlocksFontSize не увеличил шрифт цитаты или таблицы! quote=$($quotePara.FontSize) cell=$($cell2Para.FontSize)"
+    exit 1
+}
+
+# Проверка выделения в блоке кода -> ActiveSelectionSource, меню ПКМ "Ответить" и Set-ActiveQuote
+$codeContainer = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] -and $_.Child -is [System.Windows.Controls.Border] -and $_.Child.Child -is [System.Windows.Controls.DockPanel] } | Select-Object -First 1
+$codeTb = $codeContainer.Child.Child.Children | Where-Object { $_ -is [System.Windows.Controls.TextBox] } | Select-Object -First 1
+if (-not $codeTb) {
+    Write-Error "TextBox внутри блока кода не найден!"
+    exit 1
+}
+$codeTb.Select(0, 26) # "var chunk = new ChunkData("
+if (-not [object]::ReferenceEquals($global:ActiveSelectionSource, $codeTb) -or -not $global:PendingSelectionText.Contains("ChunkData")) {
+    Write-Error "Выделение внутри TextBox блока кода не обновило ActiveSelectionSource/PendingSelectionText! pending='$($global:PendingSelectionText)'"
+    exit 1
+}
+$codeMenuOk = Update-CodeBoxContextMenu -TextBox $codeTb -ContextMenu $codeTb.ContextMenu
+$codeHeaders = @($codeTb.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $codeMenuOk -or ($codeHeaders -notcontains "💬 Ответить (цитировать)") -or ($codeHeaders -notcontains "📋 Копировать весь код")) {
+    Write-Error "Меню ПКМ блока кода собрано неверно: $($codeHeaders -join ' | ')"
+    exit 1
+}
+$miQuoteCode = $codeTb.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -eq "💬 Ответить (цитировать)" } | Select-Object -First 1
+$miQuoteCode.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent))
+if (-not $global:ActiveTab.QuotedText -or -not $global:ActiveTab.QuotedText.Contains("ChunkData")) {
+    Write-Error "Клик по '💬 Ответить (цитировать)' в блоке кода не установил QuotedText! quoted='$($global:ActiveTab.QuotedText)'"
+    exit 1
+}
+Clear-ActiveQuote
+if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+$global:PendingSelectionText = ""
+$global:ActiveSelectionSource = $null
+Write-Host "[OK] Выделение, цитирование ('Ответить'), меню ПКМ и зум в цитатах, таблицах и блоках кода валидны." -ForegroundColor Green
 
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0

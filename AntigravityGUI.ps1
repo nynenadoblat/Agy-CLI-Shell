@@ -3509,6 +3509,16 @@ function Update-FlowDocumentBlocksFontSize($Blocks, [double]$Delta) {
             foreach ($li in $blk.ListItems) {
                 if ($li.Blocks) { Update-FlowDocumentBlocksFontSize $li.Blocks $Delta }
             }
+        } elseif ($blk -is [System.Windows.Documents.Section]) {
+            if ($blk.Blocks) { Update-FlowDocumentBlocksFontSize $blk.Blocks $Delta }
+        } elseif ($blk -is [System.Windows.Documents.Table]) {
+            foreach ($rg in $blk.RowGroups) {
+                foreach ($row in $rg.Rows) {
+                    foreach ($cell in $row.Cells) {
+                        if ($cell.Blocks) { Update-FlowDocumentBlocksFontSize $cell.Blocks $Delta }
+                    }
+                }
+            }
         } elseif ($blk -is [System.Windows.Documents.BlockUIContainer] -and $blk.Child) {
             Shift-VisualFontSizeRecursive $blk.Child $Delta
         }
@@ -5216,6 +5226,111 @@ function Add-ChatImageCards {
     }
 }
 
+function Get-ControlSelectedTextSafe {
+    <# Безопасно получает выделенный текст из RichTextBox или TextBox. #>
+    param($Control)
+    if (-not $Control) { return "" }
+    try {
+        if ($Control -is [System.Windows.Controls.RichTextBox]) {
+            if ($Control.Selection) { return [string]$Control.Selection.Text }
+        } elseif ($Control -is [System.Windows.Controls.TextBox]) {
+            return [string]$Control.SelectedText
+        }
+    } catch {}
+    return ""
+}
+
+function Update-ChatSelectionPopupState {
+    <# Обновляет отложенное всплывающее меню выделения ("Ответить" / "Копировать") для RichTextBox и блоков кода. #>
+    param(
+        $SourceControl,
+        [string]$SelectedText = ""
+    )
+    if ($global:SelectionTimer) {
+        $global:SelectionTimer.Stop()
+    }
+    $trimmed = if ($SelectedText) { $SelectedText.Trim() } else { "" }
+    if ($trimmed.Length -gt 0) {
+        $global:ActiveSelectionSource = $SourceControl
+        $global:PendingSelectionText = $trimmed
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Start()
+        }
+    } else {
+        $global:PendingSelectionText = ""
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    }
+}
+
+function Update-CodeBoxContextMenu {
+    <# Динамически формирует меню ПКМ для текстового поля блока кода (Копировать, Ответить/цитировать, Копировать весь код). #>
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Controls.TextBox]$TextBox,
+        [Parameter(Mandatory=$true)][System.Windows.Controls.ContextMenu]$ContextMenu
+    )
+    $ContextMenu.Items.Clear()
+    $selText = if ($TextBox.SelectedText) { $TextBox.SelectedText.Trim() } else { "" }
+    if ($selText.Length -gt 0) {
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📋 Копировать" -Tag $selText -OnClick {
+            param($txt)
+            [void](Set-ClipboardTextSafe -Text ([string]$txt))
+        }))
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "💬 Ответить (цитировать)" -Tag $selText -OnClick {
+            param($txt)
+            if ($txt -and (Get-Command Set-ActiveQuote -ErrorAction SilentlyContinue)) {
+                Set-ActiveQuote -QuoteText ([string]$txt)
+            }
+        }))
+        [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+    }
+    if ($TextBox.Text) {
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📋 Копировать весь код" -Tag $TextBox.Text -OnClick {
+            param($fullCode)
+            [void](Set-ClipboardTextSafe -Text ([string]$fullCode))
+        }))
+    }
+    [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "☑ Выделить всё" -Tag $TextBox -OnClick {
+        param($tb)
+        if ($tb) { $tb.SelectAll() }
+    }))
+    return ($ContextMenu.Items.Count -gt 0)
+}
+
+function Register-CodeBlockSelectionHandlers {
+    <# Подключает к TextBox блока кода единое выделение ("Ответить" / "Копировать") и контекстное меню ПКМ. #>
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.TextBox]$TextBox)
+
+    $TextBox.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+    $TextBox.ContextMenu.PlacementTarget = $TextBox
+
+    $TextBox.Add_SelectionChanged({
+        param($s, $e)
+        Update-ChatSelectionPopupState -SourceControl $s -SelectedText $s.SelectedText
+    })
+    $TextBox.Add_PreviewMouseWheel({
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+    $TextBox.Add_PreviewMouseRightButtonDown({
+        if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+    $TextBox.Add_ContextMenuOpening({
+        param($s, $e)
+        if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+        $hasItems = Update-CodeBoxContextMenu -TextBox $s -ContextMenu $s.ContextMenu
+        if (-not $hasItems) { $e.Handled = $true }
+    })
+}
+
 function Append-MarkdownFormatted {
     param(
         [Parameter(Mandatory=$true)][string]$Text,
@@ -5331,6 +5446,7 @@ function Append-MarkdownFormatted {
             $txtBox.AcceptsReturn = $true
             $txtBox.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $txtBox.Padding = [System.Windows.Thickness]::new(8, 6, 8, 8)
+            Register-CodeBlockSelectionHandlers -TextBox $txtBox
             $dock.Children.Add($txtBox) | Out-Null
 
             $border.Child = $dock
@@ -5339,7 +5455,7 @@ function Append-MarkdownFormatted {
             continue
         }
 
-        # 2. Markdown Таблицы: последовательность строк с разделителем |
+        # 2. Markdown Таблицы: последовательность строк с разделителем | -> нативный выделяемый FlowDocument Table
         if ($line -match '^\|.+\|$') {
             $tableLines = [System.Collections.Generic.List[string]]::new()
             while ($i -lt $len -and $lines[$i] -match '^\|.+\|$') {
@@ -5354,79 +5470,115 @@ function Append-MarkdownFormatted {
             }
             if ($rows.Count -ge 2) {
                 $colCount = ($rows | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum
-                $tblBorder = [System.Windows.Controls.Border]::new()
-                $tblBorder.Background = Get-CachedBrush "#18181A"
-                $tblBorder.BorderBrush = Get-CachedBrush "#3E3E42"
-                $tblBorder.BorderThickness = [System.Windows.Thickness]::new(1)
-                $tblBorder.CornerRadius = (New-ThemeCorner 4)
-                $tblBorder.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
+                if ($colCount -ge 1) {
+                    $colAligns = for ($c = 0; $c -lt $colCount; $c++) { [System.Windows.TextAlignment]::Left }
+                    $colMaxLens = for ($c = 0; $c -lt $colCount; $c++) { 8 }
+                    $renderRows = [System.Collections.Generic.List[psobject]]::new()
+                    $isHeaderPhase = $true
 
-                $grid = [System.Windows.Controls.Grid]::new()
-                for ($c = 0; $c -lt $colCount; $c++) {
-                    $cd = [System.Windows.Controls.ColumnDefinition]::new()
-                    $cd.Width = [System.Windows.GridLength]::Auto
-                    $grid.ColumnDefinitions.Add($cd)
-                }
-
-                $tableImages = [System.Collections.Generic.List[psobject]]::new()
-                $isHeader = $true
-                $gridRow = 0
-                for ($r = 0; $r -lt $rows.Count; $r++) {
-                    $rowCells = $rows[$r]
-                    $isSep = $true
-                    foreach ($cell in $rowCells) {
-                        if ($cell -notmatch '^-+(:?)$' -and $cell -notmatch '^:?-+:?$') {
-                            $isSep = $false
-                            break
+                    foreach ($rowCells in $rows) {
+                        $isSep = $true
+                        foreach ($cell in $rowCells) {
+                            if ($cell -notmatch '^-+(:?)$' -and $cell -notmatch '^:?-+:?$') {
+                                $isSep = $false
+                                break
+                            }
                         }
-                    }
-                    if ($isSep) {
-                        $isHeader = $false
-                        continue
+                        if ($isSep) {
+                            for ($c = 0; $c -lt [math]::Min($colCount, $rowCells.Length); $c++) {
+                                $sc = $rowCells[$c].Trim()
+                                if ($sc -match '^:-+:$') {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Center
+                                } elseif ($sc -match '^-+:$') {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Right
+                                } else {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Left
+                                }
+                            }
+                            $isHeaderPhase = $false
+                            continue
+                        }
+                        for ($c = 0; $c -lt [math]::Min($colCount, $rowCells.Length); $c++) {
+                            $plainCell = [regex]::Replace([string]$rowCells[$c], '!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\([^)]+\)', '$1$2')
+                            $plainCell = ($plainCell -replace '[`*]', '').Trim()
+                            if ($plainCell.Length -gt $colMaxLens[$c]) {
+                                $colMaxLens[$c] = $plainCell.Length
+                            }
+                        }
+                        [void]$renderRows.Add([pscustomobject]@{
+                            Cells    = $rowCells
+                            IsHeader = $isHeaderPhase
+                        })
                     }
 
-                    $rd = [System.Windows.Controls.RowDefinition]::new()
-                    $grid.RowDefinitions.Add($rd)
+                    $tbl = [System.Windows.Documents.Table]::new()
+                    $tbl.CellSpacing = 0
+                    $tbl.Background = Get-CachedBrush "#18181A"
+                    $tbl.BorderBrush = Get-CachedBrush "#3E3E42"
+                    $tbl.BorderThickness = [System.Windows.Thickness]::new(1)
+                    $tbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
 
                     for ($c = 0; $c -lt $colCount; $c++) {
-                        $cellText = if ($c -lt $rowCells.Length) { $rowCells[$c] } else { "" }
-                        $cellBorder = [System.Windows.Controls.Border]::new()
-                        $cellBorder.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
-                        $cellBorder.BorderBrush = Get-CachedBrush "#2D2D30"
-                        $cellBorder.BorderThickness = [System.Windows.Thickness]::new(0, 0, 1, 1)
-
-                        if ($isHeader) {
-                            $cellBorder.Background = Get-CachedBrush "#252528"
-                        } elseif ($gridRow % 2 -eq 1) {
-                            $cellBorder.Background = Get-CachedBrush "#1F1F22"
-                        }
-
-                        $tb = [System.Windows.Controls.TextBlock]::new()
-                        $tb.FontSize = $effFontSize
-                        $tb.FontFamily = [System.Windows.Media.FontFamily]::new("Segoe UI, Consolas")
-                        $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-                        $tb.LineHeight = [math]::Round([math]::Max(19.0, $effFontSize * 1.45))
-                        $tb.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-
-                        $cellColor = if ($isHeader) { "#4EC9B0" } else { "#D4D4D4" }
-                        $cellInlines = Parse-InlineMarkdownRuns -LineText $cellText -BaseColor $cellColor -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $tableImages
-                        foreach ($cinl in $cellInlines) {
-                            if ($isHeader) { $cinl.FontWeight = [System.Windows.FontWeights]::Bold }
-                            $tb.Inlines.Add($cinl)
-                        }
-
-                        $cellBorder.Child = $tb
-                        [System.Windows.Controls.Grid]::SetRow($cellBorder, $gridRow)
-                        [System.Windows.Controls.Grid]::SetColumn($cellBorder, $c)
-                        $grid.Children.Add($cellBorder) | Out-Null
+                        $tc = [System.Windows.Documents.TableColumn]::new()
+                        $weight = [math]::Max(8.0, [math]::Min(55.0, [double]$colMaxLens[$c] + 2.0))
+                        $tc.Width = [System.Windows.GridLength]::new($weight, [System.Windows.GridUnitType]::Star)
+                        [void]$tbl.Columns.Add($tc)
                     }
-                    $gridRow++
-                }
-                $tblBorder.Child = $grid
-                $container = [System.Windows.Documents.BlockUIContainer]::new($tblBorder)
-                $doc.Blocks.Add($container)
-                if ($tableImages.Count -gt 0) {
-                    Add-ChatImageCards -Images $tableImages -Document $doc -FontSize $effFontSize -LeftMargin 0.0
+
+                    $rg = [System.Windows.Documents.TableRowGroup]::new()
+                    $tableImages = [System.Collections.Generic.List[psobject]]::new()
+                    $cellLineHeight = [math]::Round([math]::Max(19.0, $effFontSize * 1.45))
+                    $cellFontFamily = [System.Windows.Media.FontFamily]::new("Segoe UI, Consolas")
+                    $bodyRowIdx = 0
+
+                    for ($rr = 0; $rr -lt $renderRows.Count; $rr++) {
+                        $rInfo = $renderRows[$rr]
+                        $rowCells = $rInfo.Cells
+                        $rowIsHeader = $rInfo.IsHeader
+                        $isLastRow = ($rr -eq ($renderRows.Count - 1))
+
+                        $tr = [System.Windows.Documents.TableRow]::new()
+                        if ($rowIsHeader) {
+                            $tr.Background = Get-CachedBrush "#252528"
+                        } elseif ($bodyRowIdx % 2 -eq 1) {
+                            $tr.Background = Get-CachedBrush "#1F1F22"
+                        }
+                        if (-not $rowIsHeader) { $bodyRowIdx++ }
+
+                        for ($c = 0; $c -lt $colCount; $c++) {
+                            $cellText = if ($c -lt $rowCells.Length) { $rowCells[$c] } else { "" }
+                            $cell = [System.Windows.Documents.TableCell]::new()
+                            $cell.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
+                            $cell.BorderBrush = Get-CachedBrush "#2D2D30"
+                            $cell.BorderThickness = [System.Windows.Thickness]::new(0, 0, $(if ($c -lt ($colCount - 1)) { 1 } else { 0 }), $(if (-not $isLastRow) { 1 } else { 0 }))
+
+                            $cellPara = [System.Windows.Documents.Paragraph]::new()
+                            $cellPara.Margin = [System.Windows.Thickness]::new(0)
+                            $cellPara.FontSize = $effFontSize
+                            $cellPara.FontFamily = $cellFontFamily
+                            $cellPara.LineHeight = $cellLineHeight
+                            $cellPara.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+                            $cellPara.TextAlignment = $colAligns[$c]
+
+                            $cellColor = if ($rowIsHeader) { "#4EC9B0" } else { "#D4D4D4" }
+                            $cellInlines = Parse-InlineMarkdownRuns -LineText $cellText -BaseColor $cellColor -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $tableImages
+                            foreach ($cinl in $cellInlines) {
+                                if ($rowIsHeader -and ($cinl -isnot [System.Windows.Documents.InlineUIContainer])) {
+                                    $cinl.FontWeight = [System.Windows.FontWeights]::Bold
+                                }
+                                [void]$cellPara.Inlines.Add($cinl)
+                            }
+                            [void]$cell.Blocks.Add($cellPara)
+                            [void]$tr.Cells.Add($cell)
+                        }
+                        [void]$rg.Rows.Add($tr)
+                    }
+
+                    [void]$tbl.RowGroups.Add($rg)
+                    $doc.Blocks.Add($tbl)
+                    if ($tableImages.Count -gt 0) {
+                        Add-ChatImageCards -Images $tableImages -Document $doc -FontSize $effFontSize -LeftMargin 0.0
+                    }
                 }
             }
             continue
@@ -5465,7 +5617,9 @@ function Append-MarkdownFormatted {
 
             $inlines = Parse-InlineMarkdownRuns -LineText $headerText -BaseColor $hColor -FontSize $hSize -Workspace $effWorkspace -ConversationId $effConvId
             foreach ($inl in $inlines) {
-                $inl.FontWeight = [System.Windows.FontWeights]::Bold
+                if ($inl -isnot [System.Windows.Documents.InlineUIContainer]) {
+                    $inl.FontWeight = [System.Windows.FontWeights]::Bold
+                }
                 $p.Inlines.Add($inl)
             }
             $doc.Blocks.Add($p)
@@ -5473,36 +5627,32 @@ function Append-MarkdownFormatted {
             continue
         }
 
-        # 5. Блок цитаты (> text)
+        # 5. Блок цитаты (> text) -> нативный выделяемый FlowDocument Paragraph с левой полосой
         if ($line -match '^>\s?(.*)$') {
             $quoteLines = [System.Collections.Generic.List[string]]::new()
             while ($i -lt $len -and $lines[$i] -match '^>\s?(.*)$') {
                 $quoteLines.Add($matches[1])
                 $i++
             }
-            $border = [System.Windows.Controls.Border]::new()
-            $border.BorderThickness = [System.Windows.Thickness]::new(3, 0, 0, 0)
-            $border.BorderBrush = Get-CachedBrush "#007ACC"
-            $border.Background = Get-CachedBrush "#181E24"
-            $border.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
-            $border.Margin = [System.Windows.Thickness]::new(0, 3, 0, 5)
-            $border.CornerRadius = (New-ThemeCorner 0, 3, 3, 0)
-
-            $tb = [System.Windows.Controls.TextBlock]::new()
-            $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-            $tb.FontStyle = [System.Windows.FontStyles]::Italic
-            $tb.LineHeight = $calcLineHeight
-            $tb.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+            $qp = [System.Windows.Documents.Paragraph]::new()
+            $qp.BorderThickness = [System.Windows.Thickness]::new(3, 0, 0, 0)
+            $qp.BorderBrush = Get-CachedBrush "#007ACC"
+            $qp.Background = Get-CachedBrush "#181E24"
+            $qp.Foreground = Get-CachedBrush "#A0A0A0"
+            $qp.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+            $qp.Margin = [System.Windows.Thickness]::new(0, 3, 0, 5)
+            $qp.FontSize = $effFontSize
+            $qp.FontStyle = [System.Windows.FontStyles]::Italic
+            $qp.LineHeight = $calcLineHeight
+            $qp.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
 
             $quoteImages = [System.Collections.Generic.List[psobject]]::new()
             for ($ql = 0; $ql -lt $quoteLines.Count; $ql++) {
-                if ($ql -gt 0) { $tb.Inlines.Add([System.Windows.Documents.LineBreak]::new()) }
+                if ($ql -gt 0) { $qp.Inlines.Add([System.Windows.Documents.LineBreak]::new()) }
                 $inlines = Parse-InlineMarkdownRuns -LineText $quoteLines[$ql] -BaseColor "#A0A0A0" -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $quoteImages
-                foreach ($inl in $inlines) { $tb.Inlines.Add($inl) }
+                foreach ($inl in $inlines) { $qp.Inlines.Add($inl) }
             }
-            $border.Child = $tb
-            $container = [System.Windows.Documents.BlockUIContainer]::new($border)
-            $doc.Blocks.Add($container)
+            $doc.Blocks.Add($qp)
             if ($quoteImages.Count -gt 0) {
                 Add-ChatImageCards -Images $quoteImages -Document $doc -FontSize $effFontSize -LeftMargin 12.0
             }
@@ -11583,7 +11733,7 @@ function Set-ActiveQuote([string]$QuoteText) {
         Clear-ActiveQuote
         return
     }
-    $cleanText = ($QuoteText -replace '[\r\n]+', ' ').Trim()
+    $cleanText = (($QuoteText -replace '[\r\n\t]+', ' ') -replace ' {2,}', ' ').Trim()
     $preview = if ($cleanText.Length -gt 90) { $cleanText.Substring(0, 90) + "..." } else { $cleanText }
     if ($txtQuotePreview) {
         $txtQuotePreview.Text = "`"$preview`""
@@ -14608,13 +14758,16 @@ if ($btnCancelQuoteReply) {
 $global:SelectionTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $global:SelectionTimer.Interval = [TimeSpan]::FromMilliseconds(500)
 $global:PendingSelectionText = ""
+$global:ActiveSelectionSource = $null
 
 $global:SelectionTimer.Add_Tick({
     $global:SelectionTimer.Stop()
     if ($global:PendingSelectionText -and $global:PendingSelectionText.Length -gt 0) {
-        if ($txtChatLog -and $txtChatLog.Selection -and $txtChatLog.Selection.Text.Trim().Length -gt 0) {
+        $srcCtrl = if ($global:ActiveSelectionSource) { $global:ActiveSelectionSource } else { $txtChatLog }
+        $curSel = Get-ControlSelectedTextSafe -Control $srcCtrl
+        if ($curSel -and $curSel.Trim().Length -gt 0) {
             if ($popSelectionMenu) {
-                $popSelectionMenu.PlacementTarget = $txtChatLog
+                $popSelectionMenu.PlacementTarget = if ($srcCtrl) { $srcCtrl } else { $txtChatLog }
                 $popSelectionMenu.Placement = [System.Windows.Controls.Primitives.PlacementMode]::MousePoint
                 $popSelectionMenu.VerticalOffset = -34
                 $popSelectionMenu.HorizontalOffset = 0
@@ -14627,19 +14780,8 @@ $global:SelectionTimer.Add_Tick({
 
 if ($txtChatLog) {
     $txtChatLog.Add_SelectionChanged({
-        if ($global:SelectionTimer) {
-            $global:SelectionTimer.Stop()
-        }
         $selText = if ($txtChatLog.Selection) { $txtChatLog.Selection.Text } else { "" }
-        if ($selText -and $selText.Trim().Length -gt 0) {
-            $global:PendingSelectionText = $selText.Trim()
-            $global:SelectionTimer.Start()
-        } else {
-            $global:PendingSelectionText = ""
-            if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
-                $popSelectionMenu.IsOpen = $false
-            }
-        }
+        Update-ChatSelectionPopupState -SourceControl $txtChatLog -SelectedText $selText
     })
 
     $txtChatLog.Add_PreviewMouseWheel({
