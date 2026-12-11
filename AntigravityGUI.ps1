@@ -615,7 +615,16 @@ $window.Dispatcher.Add_UnhandledException({
     param($s, $e)
     try {
         $logF = if ($PSScriptRoot) { Join-Path $PSScriptRoot "launcher_error.log" } else { Join-Path $env:TEMP "launcher_error.log" }
-        $errText = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Dispatcher UI Exception: $($e.Exception.Message)`r`n$($e.Exception.StackTrace)`r`n"
+        $extraErr = ""
+        try {
+            if ($e.Exception.PSObject.Properties['ErrorRecord'] -and $e.Exception.ErrorRecord -and $e.Exception.ErrorRecord.InvocationInfo) {
+                $extraErr += "`r`nPosition: $($e.Exception.ErrorRecord.InvocationInfo.PositionMessage)"
+            }
+            if ($e.Exception.InnerException) {
+                $extraErr += "`r`nInner: $($e.Exception.InnerException.Message)`r`n$($e.Exception.InnerException.StackTrace)"
+            }
+        } catch {}
+        $errText = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Dispatcher UI Exception: $($e.Exception.Message)$extraErr`r`n$($e.Exception.StackTrace)`r`n"
         [System.IO.File]::AppendAllText($logF, $errText, [System.Text.Encoding]::UTF8)
     } catch {}
     # Помечаем исключение как обработанное, чтобы окно интерфейса не вылетало
@@ -1244,8 +1253,12 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
             $t.Add_Tick({
-                $btnCopyImg.Content = "📋 Картинка"
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnCopyImg) { $btnCopyImg.Content = "📋 Картинка" }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $t.Start()
         } catch {}
@@ -1269,8 +1282,12 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
             $t.Add_Tick({
-                $btnCopyPath.Content = "📋 Путь"
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnCopyPath) { $btnCopyPath.Content = "📋 Путь" }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $t.Start()
         } catch {}
@@ -2585,9 +2602,15 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(2000)
             $t.Add_Tick({
-                $state.BtnApply.Content = "💾 Применить разметку"
-                $state.BtnApply.Background = (Get-CachedBrush "#238636" metal)
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($state -and $state.BtnApply) {
+                        $state.BtnApply.Content = "💾 Применить разметку"
+                        $state.BtnApply.Background = (Get-CachedBrush "#238636" metal)
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $state.ApplyTimer = $t
             $t.Start()
@@ -2778,9 +2801,15 @@ function Show-ImageViewerWindow {
             $tAtt = [System.Windows.Threading.DispatcherTimer]::new()
             $tAtt.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tAtt.Add_Tick({
-                $state.BtnAttachToMsg.Content = "📎 Прикрепить"
-                $state.BtnAttachToMsg.Background = (Get-CachedBrush "#1F6FEB" metal)
-                $tAtt.Stop()
+                param($s, $ev)
+                try {
+                    if ($state -and $state.BtnAttachToMsg) {
+                        $state.BtnAttachToMsg.Content = "📎 Прикрепить"
+                        $state.BtnAttachToMsg.Background = (Get-CachedBrush "#1F6FEB" metal)
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $state.AttachTimer = $tAtt
             $tAtt.Start()
@@ -5001,10 +5030,16 @@ function New-ChatImageCard {
             $tReset = [System.Windows.Threading.DispatcherTimer]::new()
             $tReset.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tReset.Add_Tick({
-                $btnRef.Content = "📎 Прикрепить"
-                $btnRef.Background = Get-CachedBrush "#1F4B85" metal
-                $btnRef.BorderBrush = Get-CachedBrush "#388BFD" metal
-                $tReset.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnRef) {
+                        $btnRef.Content = "📎 Прикрепить"
+                        $btnRef.Background = Get-CachedBrush "#1F4B85" metal
+                        $btnRef.BorderBrush = Get-CachedBrush "#388BFD" metal
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $info.Timer = $tReset
             $tReset.Start()
@@ -7779,14 +7814,25 @@ function Read-TranscriptTailInfo {
     }
 }
 
+function Test-TranscriptStillRunningReminder {
+    <#
+    .SYNOPSIS
+        Проверяет, является ли SYSTEM_MESSAGE промежуточным уведомлением о ещё выполняющейся фоновой команде ("is still running after Xs").
+    #>
+    param([string]$Content)
+    if ([string]::IsNullOrWhiteSpace($Content)) { return $false }
+    return ($Content -match '(?i)content\s*=\s*(?:Background command|Command) is still running after\b')
+}
+
 function Test-TranscriptWakeupSystemMessage {
     <#
     .SYNOPSIS
         Определяет, является ли SYSTEM_MESSAGE реальным уведомлением/пробуждением (доставка результата задачи,
-        срабатывание таймера, системный Notice), а не служебным напоминанием вроде Reminder: work efficiently.
+        срабатывание таймера, ответ субагента), а не служебным напоминанием вроде Reminder или "still running".
     #>
     param([string]$Content)
     if ([string]::IsNullOrWhiteSpace($Content)) { return $false }
+    if (Test-TranscriptStillRunningReminder -Content $Content) { return $false }
     if ($Content -match '(?m)^\[Message\]\s+timestamp=' -or
         $Content -match '<SYSTEM_MESSAGE>\s*\[Message\]\s+timestamp=' -or
         $Content -match '(?m)(?:^|\s)sender=[^\s\]]+' -or
@@ -7823,7 +7869,7 @@ function Remove-PendingTranscriptTask {
 function Get-TranscriptWatchdogState {
     <#
     .SYNOPSIS
-        Оценивает хвост транскрипта для Watchdog: завершён ли ход или в текущем ходе ещё есть незавершённые фоновые задачи.
+        Оценивает хвост транскрипта для Watchdog: завершён ли ход или в текущем ходе ещё есть незавершённые фоновые задачи, таймеры, кроны и субагенты.
     #>
     param(
         [string]$TailText,
@@ -7863,8 +7909,7 @@ function Get-TranscriptWatchdogState {
     if ($parsed.status -ne "DONE" -or [string]::IsNullOrWhiteSpace($parsed.content)) { return $emptyState }
     if ($parsed.tool_calls -and @($parsed.tool_calls).Count -gt 0) { return $emptyState }
 
-    # Ищем начало текущего хода (последний USER_INPUT) и отслеживаем фоновые задачи после него,
-    # чтобы Watchdog не убил agy из-за задержки вывода строки ожидания в stderr.
+    # Ищем начало текущего хода (последний USER_INPUT) и отслеживаем все асинхронные операции после него.
     $turnStartIdx = 0
     for ($i = $lines.Count - 1; $i -ge 0; $i--) {
         if ($lines[$i].Contains('"USER_INPUT"')) {
@@ -7885,9 +7930,10 @@ function Get-TranscriptWatchdogState {
     for ($i = $turnStartIdx; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
         $hasGenericBg = ($raw.Contains('"GENERIC"') -and ($raw.Contains('Tool is running as a background task') -or $raw.Contains('Status: ') -or $raw.Contains('Killed') -or $raw.Contains('Wait cancelled')))
+        $hasSubagent = $raw.Contains('"INVOKE_SUBAGENT"')
         $hasSysMsg = $raw.Contains('"SYSTEM_MESSAGE"')
-        $hasPlannerControl = ($raw.Contains('"PLANNER_RESPONSE"') -and ($raw.Contains('"schedule"') -or $raw.Contains('"manage_task"')))
-        if (-not $hasGenericBg -and -not $hasSysMsg -and -not $hasPlannerControl) { continue }
+        $hasPlannerControl = ($raw.Contains('"PLANNER_RESPONSE"') -and ($raw.Contains('"schedule"') -or $raw.Contains('"manage_task"') -or $raw.Contains('"manage_subagents"')))
+        if (-not $hasGenericBg -and -not $hasSubagent -and -not $hasSysMsg -and -not $hasPlannerControl) { continue }
 
         $stepObj = $null
         try { $stepObj = ConvertFrom-Json -InputObject $raw } catch { continue }
@@ -7898,15 +7944,25 @@ function Get-TranscriptWatchdogState {
             if ($stepContent -match 'Tool is running as a background task with task id:\s*([^\s"''<>]+)') {
                 $tid = $Matches[1].Trim()
                 $isTimerOrCron = ($stepContent -match '(?m)^Task Description:\s*(?:Timer|Cron):')
+                $isCronDesc = ($stepContent -match '(?m)^Task Description:\s*Cron:')
                 $timerCond = $null
+                $isCron = $isCronDesc
+                $isDaemon = $false
                 if ($isTimerOrCron -and $pendingScheduleMeta.Count -gt 0) {
                     $meta = $pendingScheduleMeta.Dequeue()
                     $timerCond = $meta.TimerCondition
+                    $isCron = ($isCronDesc -or $meta.IsCron)
+                    $isDaemon = [bool]$meta.IsDaemon
                 }
-                $pendingTasks[$tid] = [pscustomobject]@{
-                    LaunchIdx      = $i
-                    IsTimer        = $isTimerOrCron
-                    TimerCondition = $timerCond
+                if (-not $isDaemon) {
+                    $pendingTasks[$tid] = [pscustomobject]@{
+                        LaunchIdx      = $i
+                        Kind           = if ($isCron) { 'Cron' } elseif ($isTimerOrCron) { 'Timer' } else { 'Command' }
+                        IsTimer        = $isTimerOrCron
+                        IsCron         = $isCron
+                        IsSubagent     = $false
+                        TimerCondition = $timerCond
+                    }
                 }
             } elseif ($stepContent -match 'Wait cancelled' -and $pendingScheduleMeta.Count -gt 0) {
                 [void]$pendingScheduleMeta.Dequeue()
@@ -7916,7 +7972,45 @@ function Get-TranscriptWatchdogState {
                     Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $doneTid
                 }
             }
+        } elseif ($stepObj.type -eq "INVOKE_SUBAGENT") {
+            foreach ($m in [regex]::Matches($stepContent, '"conversationId"\s*:\s*"([0-9a-fA-F-]+)"')) {
+                $subId = $m.Groups[1].Value.Trim()
+                if ($subId) {
+                    $pendingTasks[$subId] = [pscustomobject]@{
+                        LaunchIdx      = $i
+                        Kind           = 'Subagent'
+                        IsTimer        = $false
+                        IsCron         = $false
+                        IsSubagent     = $true
+                        TimerCondition = $null
+                    }
+                }
+            }
         } elseif ($stepObj.type -eq "SYSTEM_MESSAGE") {
+            # Промежуточный пинг "Background command is still running after Xs" НЕ завершает задачу;
+            # если шаг запуска не попал в хвост, восстанавливаем задачу в списке отслеживаемых.
+            if (Test-TranscriptStillRunningReminder -Content $stepContent) {
+                foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
+                    $stillId = $m.Groups[1].Value.Trim()
+                    if (-not $stillId -or $stillId -eq 'system') { continue }
+                    $alreadyTracked = $false
+                    foreach ($k in @($pendingTasks.Keys)) {
+                        if (Test-TranscriptIdMatch -Left $k -Right $stillId) { $alreadyTracked = $true; break }
+                    }
+                    if (-not $alreadyTracked) {
+                        $pendingTasks[$stillId] = [pscustomobject]@{
+                            LaunchIdx      = $i
+                            Kind           = 'Command'
+                            IsTimer        = $false
+                            IsCron         = $false
+                            IsSubagent     = $false
+                            TimerCondition = $null
+                        }
+                    }
+                }
+                continue
+            }
+
             if (-not (Test-TranscriptWakeupSystemMessage -Content $stepContent)) {
                 # Напоминания вроде "Reminder: work efficiently..." не пробуждают задачи и не отменяют TimerCondition
                 continue
@@ -7927,21 +8021,41 @@ function Get-TranscriptWatchdogState {
                 $pendingScheduleMeta.Clear()
                 continue
             }
-            $finishedIds = [System.Collections.Generic.List[string]]::new()
-            foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
-                [void]$finishedIds.Add($m.Groups[1].Value.Trim())
-            }
+
+            $explicitFinishedIds = [System.Collections.Generic.List[string]]::new()
+            $senderIds = [System.Collections.Generic.List[string]]::new()
             foreach ($m in [regex]::Matches($stepContent, 'Task id "([^"]+)" (?:finished|was cancel(?:l)?ed) with result:')) {
-                [void]$finishedIds.Add($m.Groups[1].Value.Trim())
+                [void]$explicitFinishedIds.Add($m.Groups[1].Value.Trim())
             }
-            foreach ($fid in $finishedIds) {
+            foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
+                [void]$senderIds.Add($m.Groups[1].Value.Trim())
+            }
+
+            foreach ($fid in $explicitFinishedIds) {
                 Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $fid
             }
 
-            # Снимаем таймеры, чьё TimerCondition удовлетворено пришедшим сообщением
+            # Простое сообщение с sender=<id> снимает только одноразовый Timer или Subagent,
+            # но НЕ снимает фоновую команду Command (она закрывается лишь явным finished/was canceled/Status) и НЕ снимает повторяющийся Cron.
+            foreach ($sid in $senderIds) {
+                foreach ($k in @($pendingTasks.Keys)) {
+                    $info = $pendingTasks[$k]
+                    if ((($info.IsTimer -and -not $info.IsCron) -or $info.IsSubagent) -and (Test-TranscriptIdMatch -Left $k -Right $sid)) {
+                        [void]$pendingTasks.Remove($k)
+                    }
+                }
+            }
+
+            $condCheckIds = [System.Collections.Generic.List[string]]::new()
+            foreach ($fid in $explicitFinishedIds) { [void]$condCheckIds.Add($fid) }
+            foreach ($sid in $senderIds) {
+                if ($sid -ne 'system') { [void]$condCheckIds.Add($sid) }
+            }
+
+            # Снимаем таймеры, чьё TimerCondition удовлетворено пришедшим завершением/сообщением
             foreach ($k in @($pendingTasks.Keys)) {
                 $info = $pendingTasks[$k]
-                if (-not $info.IsTimer -or [string]::IsNullOrWhiteSpace($info.TimerCondition) -or $info.TimerCondition -eq "never") {
+                if (-not $info.IsTimer -or $info.IsCron -or [string]::IsNullOrWhiteSpace($info.TimerCondition) -or $info.TimerCondition -eq "never") {
                     continue
                 }
                 if ($info.TimerCondition -eq "any") {
@@ -7950,7 +8064,7 @@ function Get-TranscriptWatchdogState {
                     }
                     continue
                 }
-                foreach ($fid in $finishedIds) {
+                foreach ($fid in $condCheckIds) {
                     if (Test-TranscriptIdMatch -Left $fid -Right $info.TimerCondition) {
                         [void]$pendingTasks.Remove($k)
                         break
@@ -7964,10 +8078,16 @@ function Get-TranscriptWatchdogState {
                     $condRaw = if ($tc.args.PSObject.Properties['TimerCondition']) { [string]$tc.args.TimerCondition } else { "" }
                     $cond = $condRaw.Trim().Trim('"').Trim()
                     $hasCron = ($tc.args.PSObject.Properties['CronExpression'] -and -not [string]::IsNullOrWhiteSpace(([string]$tc.args.CronExpression).Trim().Trim('"')))
+                    $isDaemon = $false
+                    if ($tc.args.PSObject.Properties['IsDaemon'] -and $null -ne $tc.args.IsDaemon) {
+                        $daemonStr = ([string]$tc.args.IsDaemon).Trim().Trim('"').ToLowerInvariant()
+                        $isDaemon = ($tc.args.IsDaemon -eq $true -or $daemonStr -eq 'true' -or $daemonStr -eq '1')
+                    }
                     $effCond = if ($hasCron -or [string]::IsNullOrWhiteSpace($cond)) { "never" } else { $cond }
                     $pendingScheduleMeta.Enqueue([pscustomobject]@{
                         TimerCondition = $effCond
                         IsCron         = $hasCron
+                        IsDaemon       = $isDaemon
                     })
                 } elseif ($tc.name -eq "manage_task" -and $tc.args) {
                     $act = ([string]$tc.args.Action).Trim().Trim('"').Trim()
@@ -7978,6 +8098,24 @@ function Get-TranscriptWatchdogState {
                         $killTid = ([string]$tc.args.TaskId).Trim().Trim('"').Trim()
                         Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $killTid
                     }
+                } elseif ($tc.name -eq "manage_subagents" -and $tc.args) {
+                    $act = ([string]$tc.args.Action).Trim().Trim('"').Trim()
+                    if ($act -eq 'kill_all') {
+                        foreach ($k in @($pendingTasks.Keys)) {
+                            if ($pendingTasks[$k].IsSubagent) { [void]$pendingTasks.Remove($k) }
+                        }
+                    } elseif ($act -eq 'kill' -and $tc.args.PSObject.Properties['ConversationIds']) {
+                        $rawCids = $tc.args.ConversationIds
+                        if ($rawCids -is [string]) {
+                            foreach ($cm in [regex]::Matches($rawCids, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')) {
+                                Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $cm.Value
+                            }
+                        } else {
+                            foreach ($cid in @($rawCids)) {
+                                Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId ([string]$cid).Trim().Trim('"')
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -7986,9 +8124,7 @@ function Get-TranscriptWatchdogState {
     $activePendingIds = [System.Collections.Generic.List[string]]::new()
     foreach ($kv in $pendingTasks.GetEnumerator()) {
         $info = $kv.Value
-        # Если TimerCondition известен (напр. "never" из schedule без TimerCondition), таймер остаётся активным до своего пробуждения;
-        # если метаданные PLANNER_RESPONSE обрезаны или отсутствуют — опираемся на последний реальный wakeup SYSTEM_MESSAGE.
-        if (-not $info.IsTimer -or $info.TimerCondition -or $info.LaunchIdx -gt $lastWakeupSysMsgIdx) {
+        if (-not $info.IsTimer -or $info.IsCron -or $info.TimerCondition -or $info.LaunchIdx -gt $lastWakeupSysMsgIdx) {
             [void]$activePendingIds.Add($kv.Key)
         }
     }
@@ -11518,6 +11654,7 @@ function New-TabSession {
         WaitingBackgroundTasks    = $false
         TranscriptPendingBgTasks  = $false
         WaitingUserInput          = $false
+        IsAcpSession              = $false
         PendingInteraction        = $null
         MinDoneStepTimeUtc        = [DateTime]::MinValue
     })
@@ -12350,12 +12487,11 @@ $uiTimer.Add_Tick({
                                         ([DateTime]::UtcNow - $tabItem.SyncState.LastStreamActivityUtc).TotalSeconds
                                     } else { 999 }
 
-                                    # Если на диске ход завершен, а поток CLI молчит >= 6 сек (зависшие дочерние дескрипторы).
-                                    # Когда agy ждёт фоновые задачи или таймеры (WaitingBackgroundTasks или открытая задача в транскрипте),
-                                    # процесс не трогаем: agy сам разбудит модель, а убийство дерева процессов убило бы и фоновую задачу.
-                                    # 10 секунд даётся на пост-ходовые HTTP-запросы agy (summary, мониторы) до появления строки в stderr.
+                                    # В режиме agy acp --stdio завершение хода определяется явно по JSON-RPC ответу session/prompt;
+                                    # агрессивное 10-секундное убийство процесса по транскрипту здесь отключаем (оставлено только для legacy non-ACP),
+                                    # иначе любая неучтённая фоновая задача/субагент/воркфлоу или длинный промежуточный шаг будут убиты вместе с дочерними процессами (Unity и т.п.).
                                     $doneStepAgeSec = ([DateTime]::UtcNow - $stepTimeUtc).TotalSeconds
-                                    if ($idleStreamSec -ge 6 -and $doneStepAgeSec -ge 10 -and -not $tabItem.SyncState.WaitingBackgroundTasks -and -not $wdState.HasPendingBgTasks -and -not $tabItem.SyncState.WaitingUserInput) {
+                                    if (-not $tabItem.SyncState.IsAcpSession -and $idleStreamSec -ge 6 -and $doneStepAgeSec -ge 10 -and -not $tabItem.SyncState.WaitingBackgroundTasks -and -not $wdState.HasPendingBgTasks -and -not $tabItem.SyncState.WaitingUserInput) {
                                         $tabItem.SyncState.TurnResolvedByWatchdog = $true
                                         if ($tabItem.SyncState.ProcessId -gt 0) {
                                             Stop-ProcessTree -processId $tabItem.SyncState.ProcessId
@@ -12536,7 +12672,7 @@ $uiTimer.Add_Tick({
                     $doneSec = if ($null -ne $elapsedTotal) { [math]::Round($elapsedTotal.TotalSeconds, 1) } else { $null }
                     $doneText = if ($null -ne $doneSec) {
                         if ($doneSec -ge 60) {
-                            $m = [int]($doneSec / 60)
+                            $m = [int][math]::Floor($doneSec / 60)
                             $s = [math]::Round($doneSec % 60, 1)
                             "Готов к работе (выполнено за ${m}м ${s}с)"
                         } else {
@@ -13619,6 +13755,7 @@ function Start-AgentExecutionJob {
     # Номер запуска: события и флаги от задачи прошлого запуска не должны задевать этот ход
     $Tab.SyncState.RunId = [int]$Tab.SyncState.RunId + 1
     $Tab.SyncState.IsRunning = $true
+    $Tab.SyncState.IsAcpSession = $true
     $Tab.SyncState.StopRequested = $false
     $Tab.SyncState.TurnResolvedByWatchdog = $false
     $Tab.SyncState.WaitingBackgroundTasks = $false

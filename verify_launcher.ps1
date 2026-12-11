@@ -3020,6 +3020,133 @@ if (Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest
 [System.Windows.Clipboard]::Clear()
 Write-Host "[OK] Контекстное меню ссылок ПКМ и inline-кнопка копирования валидны." -ForegroundColor Green
 
+# 36. Регрессия Watchdog: "Background command is still running after Ns", INVOKE_SUBAGENT, Cron vs IsDaemon, self-healing хвоста и защита ACP
+Write-Host "Тестирование защиты фоновых задач от ложного срабатывания Watchdog ( кейс task-478 / 180s / Subagent / Cron / ACP )..." -ForegroundColor Yellow
+
+$stillRunningMsg = "[Message] timestamp=2026-12-11T09:18:04Z sender=da6cda85-b5de-40b9-a824-5328e8f05df3/task-478 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 180s: unity.exe test"
+if (-not (Test-TranscriptStillRunningReminder -Content $stillRunningMsg)) {
+    Write-Error "Test-TranscriptStillRunningReminder должен распознавать 'Background command is still running after 180s:'!"
+    exit 1
+}
+if (Test-TranscriptWakeupSystemMessage -Content $stillRunningMsg) {
+    Write-Error "Test-TranscriptWakeupSystemMessage НЕ должен считать 'still running after 180s' пробуждением завершения!"
+    exit 1
+}
+
+# Реальное воспроизведение сбоя da6cda85: task-478 + пинг 180s + промежуточный PLANNER_RESPONSE
+$wdStillRunningTail = @"
+{"step_index":477,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T08:57:45Z","content":"Запусти тесты"}
+{"step_index":478,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:14:53Z","content":"Tool is running as a background task with task id: da6cda85-b5de-40b9-a824-5328e8f05df3/task-478\nTask Description: unity.exe test"}
+{"step_index":479,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:15:04Z","content":"Запустил EditMode-тесты."}
+{"step_index":480,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:18:04Z","content":"<SYSTEM_MESSAGE>\n$stillRunningMsg\n</SYSTEM_MESSAGE>"}
+{"step_index":484,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:18:10Z","content":"Unity заканчивает запуск EditMode-тестов (task-478); ожидаю завершения задачи."}
+"@
+$wdStillState = Get-TranscriptWatchdogState -TailText $wdStillRunningTail -TruncatedStart $false
+if ($null -ne $wdStillState.DoneStep -or -not $wdStillState.HasPendingBgTasks -or ($wdStillState.PendingTaskIds -notcontains "da6cda85-b5de-40b9-a824-5328e8f05df3/task-478")) {
+    Write-Error "Watchdog удалил task-478 после пинга 'Background command is still running after 180s'!"
+    exit 1
+}
+
+$wdStillCompletedTail = @"
+$wdStillRunningTail
+{"step_index":485,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:20:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:20:00Z sender=da6cda85-b5de-40b9-a824-5328e8f05df3/task-478 priority=MESSAGE_PRIORITY_HIGH content=Task id \"da6cda85-b5de-40b9-a824-5328e8f05df3/task-478\" finished with result:\nOK\n</SYSTEM_MESSAGE>"}
+{"step_index":486,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:20:05Z","content":"Тесты пройдены."}
+"@
+$wdStillDoneState = Get-TranscriptWatchdogState -TailText $wdStillCompletedTail -TruncatedStart $false
+if ($null -eq $wdStillDoneState.DoneStep -or $wdStillDoneState.DoneStep.step_index -ne 486 -or $wdStillDoneState.HasPendingBgTasks) {
+    Write-Error "Watchdog не разрешил завершение хода после реального завершения task-478!"
+    exit 1
+}
+
+# Таймер с TimerCondition=task-601 не должен сниматься от промежуточного пинга "still running"
+$wdCondStillTail = @"
+{"step_index":600,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Дождись"}
+{"step_index":601,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:01Z","content":"Tool is running as a background task with task id: sess-still/task-601\nTask Description: unity test"}
+{"step_index":602,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:02Z","content":"Ставлю таймер.","tool_calls":[{"name":"schedule","args":{"DurationSeconds":300,"TimerCondition":"\"task-601\"","Prompt":"Check"}}]}
+{"step_index":603,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:03Z","content":"Tool is running as a background task with task id: sess-still/task-603\nTask Description: Timer: 300s, Prompt: Check"}
+{"step_index":604,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:03:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:03:00Z sender=sess-still/task-601 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 180s: unity\n</SYSTEM_MESSAGE>"}
+{"step_index":605,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:03:05Z","content":"Всё ещё жду."}
+"@
+$wdCondStillState = Get-TranscriptWatchdogState -TailText $wdCondStillTail -TruncatedStart $false
+if ($null -ne $wdCondStillState.DoneStep -or -not $wdCondStillState.HasPendingBgTasks -or ($wdCondStillState.PendingTaskIds.Count -lt 2)) {
+    Write-Error "Пинг 'still running' не должен снимать ни task-601, ни зависимый TimerCondition task-603!"
+    exit 1
+}
+
+# Самовосстановление задачи в Watchdog при обрезанном хвосте, начинающемся со still-running уведомления
+$wdTruncStillTail = @"
+{"step_index":480,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:18:04Z","content":"<SYSTEM_MESSAGE>\n$stillRunningMsg\n</SYSTEM_MESSAGE>"}
+{"step_index":484,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:18:10Z","content":"Ожидаю Unity."}
+"@
+$wdTruncStillState = Get-TranscriptWatchdogState -TailText $wdTruncStillTail -TruncatedStart $false
+if ($null -ne $wdTruncStillState.DoneStep -or -not $wdTruncStillState.HasPendingBgTasks -or ($wdTruncStillState.PendingTaskIds -notcontains "da6cda85-b5de-40b9-a824-5328e8f05df3/task-478")) {
+    Write-Error "Watchdog должен восстанавливать выполняющуюся задачу по 'still running', даже если шаг запуска остался за пределами хвоста!"
+    exit 1
+}
+
+# Параллельные INVOKE_SUBAGENT: 2 субагента, один отвечает, второй ещё работает
+$subUuid1 = "11111111-1111-1111-1111-111111111111"
+$subUuid2 = "22222222-2222-2222-2222-222222222222"
+$wdSubTail = @"
+{"step_index":10,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Проанализируй"}
+{"step_index":11,"source":"MODEL","type":"INVOKE_SUBAGENT","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Created:\n{\"conversationId\":\"$subUuid1\"}\n{\"conversationId\":\"$subUuid2\"}"}
+{"step_index":12,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:00:20Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:00:20Z sender=$subUuid1 priority=MESSAGE_PRIORITY_HIGH content=Done 1\n</SYSTEM_MESSAGE>"}
+{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:21Z","content":"Первый субагент вернулся, жду второго."}
+"@
+$wdSubState1 = Get-TranscriptWatchdogState -TailText $wdSubTail -TruncatedStart $false
+if ($null -ne $wdSubState1.DoneStep -or -not $wdSubState1.HasPendingBgTasks -or ($wdSubState1.PendingTaskIds -notcontains $subUuid2) -or ($wdSubState1.PendingTaskIds -contains $subUuid1)) {
+    Write-Error "Watchdog должен удерживать второй субагент ($subUuid2), пока тот не ответит!"
+    exit 1
+}
+$wdSubDoneTail = @"
+$wdSubTail
+{"step_index":14,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:00:40Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:00:40Z sender=$subUuid2 priority=MESSAGE_PRIORITY_HIGH content=Done 2\n</SYSTEM_MESSAGE>"}
+{"step_index":15,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:42Z","content":"Все субагенты завершились."}
+"@
+$wdSubState2 = Get-TranscriptWatchdogState -TailText $wdSubDoneTail -TruncatedStart $false
+if ($null -eq $wdSubState2.DoneStep -or $wdSubState2.HasPendingBgTasks -or $wdSubState2.DoneStep.step_index -ne 15) {
+    Write-Error "Watchdog не завершил ход после ответа всех субагентов!"
+    exit 1
+}
+
+# Recurring non-daemon Cron остается активным после первого тика до явного manage_task kill; IsDaemon cron не блокирует
+$wdCronTail = @"
+{"step_index":20,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Мониторь"}
+{"step_index":21,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Ставлю крон.","tool_calls":[{"name":"schedule","args":{"CronExpression":"\"*/5 * * * *\"","Prompt":"Check"}}]}
+{"step_index":22,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:02Z","content":"Tool is running as a background task with task id: sess-c/task-22\nTask Description: Cron: */5 * * * *, Prompt: Check"}
+{"step_index":23,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:05:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:05:00Z sender=sess-c/task-22 priority=MESSAGE_PRIORITY_HIGH content=Check\n</SYSTEM_MESSAGE>"}
+{"step_index":24,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:05:03Z","content":"Проверил, крон продолжает работать."}
+"@
+$wdCronState = Get-TranscriptWatchdogState -TailText $wdCronTail -TruncatedStart $false
+if ($null -ne $wdCronState.DoneStep -or -not $wdCronState.HasPendingBgTasks -or ($wdCronState.PendingTaskIds -notcontains "sess-c/task-22")) {
+    Write-Error "Повторяющийся non-daemon Cron должен оставаться активным после срабатывания тика!"
+    exit 1
+}
+
+$wdDaemonCronTail = @"
+{"step_index":30,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Создай демон-крон"}
+{"step_index":31,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Создаю.","tool_calls":[{"name":"schedule","args":{"CronExpression":"\"0 * * * *\"","IsDaemon":true,"Prompt":"Hourly"}}]}
+{"step_index":32,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:02Z","content":"Tool is running as a background task with task id: sess-d/task-32\nTask Description: Cron: 0 * * * *, Prompt: Hourly"}
+{"step_index":33,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:05Z","content":"Демон настроен."}
+"@
+$wdDaemonState = Get-TranscriptWatchdogState -TailText $wdDaemonCronTail -TruncatedStart $false
+if ($null -eq $wdDaemonState.DoneStep -or $wdDaemonState.HasPendingBgTasks) {
+    Write-Error "IsDaemon=true Cron не должен блокировать завершение основного хода!"
+    exit 1
+}
+
+# Структурная проверка: в ACP-режиме Watchdog не убивает процесс через Stop-ProcessTree + целочисленный Floor для минут
+$guiWatchdogSrc = [System.IO.File]::ReadAllText($guiPs1, [System.Text.Encoding]::UTF8)
+if (-not $guiWatchdogSrc.Contains('$Tab.SyncState.IsAcpSession = $true') -or -not $guiWatchdogSrc.Contains('-not $tabItem.SyncState.IsAcpSession')) {
+    Write-Error "В AntigravityGUI.ps1 Watchdog должен быть защищён флагом IsAcpSession от преждевременного Stop-ProcessTree!"
+    exit 1
+}
+if (-not $guiWatchdogSrc.Contains('$m = [int][math]::Floor($doneSec / 60)')) {
+    Write-Error "Строка статуса 'Готов к работе' должна использовать [math]::Floor(\$doneSec / 60), чтобы минуты совпадали с 'Время ответа'!"
+    exit 1
+}
+Write-Host "[OK] Watchdog (still running / Subagent / Cron / IsDaemon / ACP защита / Floor минут) валиден." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {
