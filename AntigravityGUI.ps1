@@ -615,7 +615,16 @@ $window.Dispatcher.Add_UnhandledException({
     param($s, $e)
     try {
         $logF = if ($PSScriptRoot) { Join-Path $PSScriptRoot "launcher_error.log" } else { Join-Path $env:TEMP "launcher_error.log" }
-        $errText = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Dispatcher UI Exception: $($e.Exception.Message)`r`n$($e.Exception.StackTrace)`r`n"
+        $extraErr = ""
+        try {
+            if ($e.Exception.PSObject.Properties['ErrorRecord'] -and $e.Exception.ErrorRecord -and $e.Exception.ErrorRecord.InvocationInfo) {
+                $extraErr += "`r`nPosition: $($e.Exception.ErrorRecord.InvocationInfo.PositionMessage)"
+            }
+            if ($e.Exception.InnerException) {
+                $extraErr += "`r`nInner: $($e.Exception.InnerException.Message)`r`n$($e.Exception.InnerException.StackTrace)"
+            }
+        } catch {}
+        $errText = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Dispatcher UI Exception: $($e.Exception.Message)$extraErr`r`n$($e.Exception.StackTrace)`r`n"
         [System.IO.File]::AppendAllText($logF, $errText, [System.Text.Encoding]::UTF8)
     } catch {}
     # Помечаем исключение как обработанное, чтобы окно интерфейса не вылетало
@@ -1244,8 +1253,12 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
             $t.Add_Tick({
-                $btnCopyImg.Content = "📋 Картинка"
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnCopyImg) { $btnCopyImg.Content = "📋 Картинка" }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $t.Start()
         } catch {}
@@ -1269,8 +1282,12 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(1500)
             $t.Add_Tick({
-                $btnCopyPath.Content = "📋 Путь"
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnCopyPath) { $btnCopyPath.Content = "📋 Путь" }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $t.Start()
         } catch {}
@@ -2585,9 +2602,15 @@ function Show-ImageViewerWindow {
             $t = [System.Windows.Threading.DispatcherTimer]::new()
             $t.Interval = [TimeSpan]::FromMilliseconds(2000)
             $t.Add_Tick({
-                $state.BtnApply.Content = "💾 Применить разметку"
-                $state.BtnApply.Background = (Get-CachedBrush "#238636" metal)
-                $t.Stop()
+                param($s, $ev)
+                try {
+                    if ($state -and $state.BtnApply) {
+                        $state.BtnApply.Content = "💾 Применить разметку"
+                        $state.BtnApply.Background = (Get-CachedBrush "#238636" metal)
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $state.ApplyTimer = $t
             $t.Start()
@@ -2778,9 +2801,15 @@ function Show-ImageViewerWindow {
             $tAtt = [System.Windows.Threading.DispatcherTimer]::new()
             $tAtt.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tAtt.Add_Tick({
-                $state.BtnAttachToMsg.Content = "📎 Прикрепить"
-                $state.BtnAttachToMsg.Background = (Get-CachedBrush "#1F6FEB" metal)
-                $tAtt.Stop()
+                param($s, $ev)
+                try {
+                    if ($state -and $state.BtnAttachToMsg) {
+                        $state.BtnAttachToMsg.Content = "📎 Прикрепить"
+                        $state.BtnAttachToMsg.Background = (Get-CachedBrush "#1F6FEB" metal)
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $state.AttachTimer = $tAtt
             $tAtt.Start()
@@ -3419,6 +3448,15 @@ function Shift-InlineFontSizeRecursive($Inlines, [double]$Delta) {
         if ($localFs -ne $unset -and [double]$localFs -gt 2.0) {
             $inl.FontSize = [math]::Max(8.0, [math]::Min(44.0, [double]$localFs + $Delta))
         }
+        if ($inl -is [System.Windows.Documents.InlineUIContainer] -and $inl.Child -is [System.Windows.FrameworkElement] -and $inl.Child.Tag) {
+            $tag = $inl.Child.Tag
+            $isBadgeProp = $tag.PSObject.Properties['IsCopyBadge']
+            $tbProp = $tag.PSObject.Properties['TextBlock']
+            if ($isBadgeProp -and $isBadgeProp.Value -and $tbProp -and $tbProp.Value) {
+                $tb = $tbProp.Value
+                $tb.FontSize = [math]::Max(8.0, [math]::Min(36.0, [double]$tb.FontSize + ($Delta * 0.78)))
+            }
+        }
         if ($inl -is [System.Windows.Documents.Span] -and $inl.Inlines) {
             Shift-InlineFontSizeRecursive $inl.Inlines $Delta
         }
@@ -3470,6 +3508,16 @@ function Update-FlowDocumentBlocksFontSize($Blocks, [double]$Delta) {
         } elseif ($blk -is [System.Windows.Documents.List]) {
             foreach ($li in $blk.ListItems) {
                 if ($li.Blocks) { Update-FlowDocumentBlocksFontSize $li.Blocks $Delta }
+            }
+        } elseif ($blk -is [System.Windows.Documents.Section]) {
+            if ($blk.Blocks) { Update-FlowDocumentBlocksFontSize $blk.Blocks $Delta }
+        } elseif ($blk -is [System.Windows.Documents.Table]) {
+            foreach ($rg in $blk.RowGroups) {
+                foreach ($row in $rg.Rows) {
+                    foreach ($cell in $row.Cells) {
+                        if ($cell.Blocks) { Update-FlowDocumentBlocksFontSize $cell.Blocks $Delta }
+                    }
+                }
             }
         } elseif ($blk -is [System.Windows.Documents.BlockUIContainer] -and $blk.Child) {
             Shift-VisualFontSizeRecursive $blk.Child $Delta
@@ -4193,6 +4241,477 @@ function Convert-LatexInline {
     return $s
 }
 
+function Set-ClipboardTextSafe {
+    <# Копирует текст в буфер обмена Windows без выброса COMException на UI-потоке. #>
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    try {
+        [System.Windows.Clipboard]::SetText($Text)
+        return $true
+    } catch {
+        try {
+            [System.Windows.Clipboard]::SetDataObject($Text, $false)
+            return $true
+        } catch {
+            return $false
+        }
+    }
+}
+
+function Invoke-ChatCopyBadgeClick {
+    <# Обрабатывает клик по мини-кнопке копирования ссылки и показывает краткое подтверждение ✔. #>
+    param($BadgeBorder)
+    if (-not $BadgeBorder -or -not $BadgeBorder.Tag) { return $false }
+    $tag = $BadgeBorder.Tag
+    $urlProp = $tag.PSObject.Properties['Url']
+    if (-not $urlProp -or [string]::IsNullOrWhiteSpace([string]$urlProp.Value)) { return $false }
+
+    $copied = Set-ClipboardTextSafe -Text ([string]$urlProp.Value)
+    if (-not $copied) { return $false }
+
+    $tbProp = $tag.PSObject.Properties['TextBlock']
+    $tb = if ($tbProp) { $tbProp.Value } else { $null }
+
+    if ($tag.Timer) {
+        try { $tag.Timer.Stop() } catch {}
+        $tag.Timer = $null
+    }
+
+    $tag.Copied = $true
+    if ($tb) {
+        $tb.Text = "✔"
+        $tb.Foreground = Get-CachedBrush "#3FB950"
+    }
+    $BadgeBorder.Background = Get-CachedBrush "#1B3324"
+    $BadgeBorder.BorderBrush = Get-CachedBrush "#3FB950"
+
+    try {
+        $timer = [System.Windows.Threading.DispatcherTimer]::new()
+        $timer.Interval = [TimeSpan]::FromMilliseconds(1400)
+        $targetBorder = $BadgeBorder
+        $targetTag = $tag
+        $targetTb = $tb
+        $timer.Add_Tick({
+            param($s, $ev)
+            try { $s.Stop() } catch {}
+            if ($targetTag) {
+                $targetTag.Timer = $null
+                $targetTag.Copied = $false
+            }
+            if ($targetTb) {
+                $targetTb.Text = "📋"
+                $targetTb.Foreground = Get-CachedBrush "#8B949E"
+            }
+            if ($targetBorder) {
+                $targetBorder.Background = Get-CachedBrush "#232A34"
+                $targetBorder.BorderBrush = Get-CachedBrush "#38414E"
+            }
+        }.GetNewClosure())
+        $tag.Timer = $timer
+        $timer.Start()
+    } catch {}
+
+    return $true
+}
+
+function New-ChatLinkCopyBadge {
+    <# Создает компактную inline-кнопку копирования рядом с веб-ссылкой в чате. #>
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [double]$FontSize = 13.0
+    )
+
+    $badgeBorder = [System.Windows.Controls.Border]::new()
+    $badgeBorder.Background = Get-CachedBrush "#232A34"
+    $badgeBorder.BorderBrush = Get-CachedBrush "#38414E"
+    $badgeBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $badgeBorder.CornerRadius = (New-ThemeCorner 3)
+    $badgeBorder.Padding = [System.Windows.Thickness]::new(3, 0, 3, 0)
+    $badgeBorder.Margin = [System.Windows.Thickness]::new(4, 0, 1, 0)
+    $badgeBorder.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $badgeBorder.Cursor = [System.Windows.Input.Cursors]::Hand
+    $badgeBorder.ToolTip = "Копировать ссылку:`r`n$Url"
+
+    $tb = [System.Windows.Controls.TextBlock]::new()
+    $tb.Text = "📋"
+    $tb.FontSize = [math]::Max(9.0, [math]::Round($FontSize * 0.78))
+    $tb.Foreground = Get-CachedBrush "#8B949E"
+    $tb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $tb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+    $badgeBorder.Child = $tb
+
+    $badgeBorder.Tag = [pscustomobject]@{
+        IsCopyBadge = $true
+        Url         = $Url
+        TextBlock   = $tb
+        Copied      = $false
+        Timer       = $null
+    }
+
+    $badgeBorder.Add_MouseEnter({
+        param($s, $e)
+        if ($s.Tag -and -not $s.Tag.Copied) {
+            $s.Background = Get-CachedBrush "#2E3846"
+            $s.BorderBrush = Get-CachedBrush "#58A6FF"
+            if ($s.Tag.TextBlock) { $s.Tag.TextBlock.Foreground = Get-CachedBrush "#E6EDF3" }
+        }
+    })
+    $badgeBorder.Add_MouseLeave({
+        param($s, $e)
+        if ($s.Tag -and -not $s.Tag.Copied) {
+            $s.Background = Get-CachedBrush "#232A34"
+            $s.BorderBrush = Get-CachedBrush "#38414E"
+            if ($s.Tag.TextBlock) { $s.Tag.TextBlock.Foreground = Get-CachedBrush "#8B949E" }
+        }
+    })
+    $badgeBorder.Add_PreviewMouseLeftButtonDown({
+        param($s, $e)
+        if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Left) {
+            $e.Handled = $true
+            [void](Invoke-ChatCopyBadgeClick -BadgeBorder $s)
+        }
+    })
+
+    $uic = [System.Windows.Documents.InlineUIContainer]::new($badgeBorder)
+    $uic.BaselineAlignment = [System.Windows.BaselineAlignment]::Center
+    return $uic
+}
+
+function New-ChatWebHyperlink {
+    <# Создает кликабельный Hyperlink для http/https или file ссылки (с fallback Run при невалидном URI). #>
+    param(
+        [Parameter(Mandatory=$true)][string]$DisplayText,
+        [Parameter(Mandatory=$true)][string]$Url,
+        [string]$FallbackColor = "#4FC1FF",
+        [bool]$FallbackUnderline = $true
+    )
+
+    try {
+        $hl = [System.Windows.Documents.Hyperlink]::new()
+        $hl.NavigateUri = [System.Uri]::new($Url)
+        $hl.Inlines.Add([System.Windows.Documents.Run]::new($DisplayText))
+        $hl.Foreground = Get-CachedBrush "#4FC1FF"
+        $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
+        $hl.ToolTip = $Url
+        $hl.Cursor = [System.Windows.Input.Cursors]::Hand
+        $hl.Tag = [pscustomobject]@{ Url = $Url }
+        $hl.Add_RequestNavigate({
+            param($s, $e)
+            $e.Handled = $true
+            try {
+                $targetUrl = if ($s.Tag -and $s.Tag.PSObject.Properties['Url'] -and $s.Tag.Url) { [string]$s.Tag.Url } elseif ($e.Uri) { $e.Uri.AbsoluteUri } else { "" }
+                if ($targetUrl -and $targetUrl -notmatch '\.exe($|\?)') {
+                    Start-Process $targetUrl
+                }
+            } catch {}
+        })
+        return $hl
+    } catch {
+        $run = [System.Windows.Documents.Run]::new($DisplayText)
+        $run.Foreground = Get-CachedBrush $FallbackColor
+        if ($FallbackUnderline) {
+            $run.TextDecorations = [System.Windows.TextDecorations]::Underline
+        }
+        return $run
+    }
+}
+
+function Get-AncestorChatLinkElement {
+    <# Поднимается по логическому/визуальному дереву до Hyperlink или inline-бейджа копирования ссылки. #>
+    param($Node, $StopAt = $null)
+    $curr = $Node
+    $depth = 0
+    while ($curr -and $depth -lt 32) {
+        if ($StopAt -and [object]::ReferenceEquals($curr, $StopAt)) { break }
+        if ($curr -is [System.Windows.Documents.Hyperlink]) { return $curr }
+        if ($curr -is [System.Windows.Controls.Border] -and $curr.Tag) {
+            $badgeProp = $curr.Tag.PSObject.Properties['IsCopyBadge']
+            if ($badgeProp -and $badgeProp.Value) { return $curr }
+        }
+        if ($curr -is [System.Windows.FrameworkContentElement]) {
+            $curr = $curr.Parent
+        } elseif ($curr -is [System.Windows.Media.Visual] -or $curr -is [System.Windows.Media.Media3D.Visual3D]) {
+            $next = [System.Windows.Media.VisualTreeHelper]::GetParent($curr)
+            if (-not $next -and $curr -is [System.Windows.FrameworkElement]) {
+                $next = $curr.Parent
+            }
+            $curr = $next
+        } elseif ($curr -is [System.Windows.FrameworkElement]) {
+            $curr = $curr.Parent
+        } else {
+            break
+        }
+        $depth++
+    }
+    return $null
+}
+
+function Test-HasInnerContextMenuOwner {
+    <# Проверяет, принадлежит ли событие вложенному элементу со своим ContextMenu. #>
+    param($Node, $StopAt = $null)
+    $curr = $Node
+    $depth = 0
+    while ($curr -and $depth -lt 32) {
+        if ($StopAt -and [object]::ReferenceEquals($curr, $StopAt)) { return $false }
+        if ($curr -is [System.Windows.FrameworkElement] -and $curr.ContextMenu) { return $true }
+        if ($curr -is [System.Windows.FrameworkContentElement]) {
+            if ($curr.ContextMenu) { return $true }
+            $curr = $curr.Parent
+        } elseif ($curr -is [System.Windows.Media.Visual] -or $curr -is [System.Windows.Media.Media3D.Visual3D]) {
+            $next = [System.Windows.Media.VisualTreeHelper]::GetParent($curr)
+            if (-not $next -and $curr -is [System.Windows.FrameworkElement]) { $next = $curr.Parent }
+            $curr = $next
+        } elseif ($curr -is [System.Windows.FrameworkElement]) {
+            $curr = $curr.Parent
+        } else {
+            break
+        }
+        $depth++
+    }
+    return $false
+}
+
+function Get-ChatHyperlinkInfo {
+    <# Извлекает URL/путь и метаданные ссылки из Hyperlink или inline-бейджа копирования. #>
+    param($LinkOrElement)
+    if (-not $LinkOrElement) { return $null }
+
+    $rawTarget = ""
+    $localPath = ""
+    $title = ""
+    $isImageViewer = $false
+    $displayText = ""
+
+    if ($LinkOrElement -is [System.Windows.Documents.Hyperlink]) {
+        $sb = [System.Text.StringBuilder]::new()
+        foreach ($inl in $LinkOrElement.Inlines) {
+            if ($inl -is [System.Windows.Documents.Run]) {
+                [void]$sb.Append($inl.Text)
+            }
+        }
+        $displayText = $sb.ToString()
+        if ($LinkOrElement.Tag) {
+            $tag = $LinkOrElement.Tag
+            $urlProp = $tag.PSObject.Properties['Url']
+            $pathProp = $tag.PSObject.Properties['Path']
+            $titleProp = $tag.PSObject.Properties['Title']
+            if ($urlProp -and $urlProp.Value) {
+                $rawTarget = [string]$urlProp.Value
+            } elseif ($pathProp -and $pathProp.Value) {
+                $localPath = [string]$pathProp.Value
+                $rawTarget = $localPath
+                $isImageViewer = $true
+            }
+            if ($titleProp -and $titleProp.Value) {
+                $title = [string]$titleProp.Value
+            }
+        }
+        if (-not $rawTarget -and $LinkOrElement.NavigateUri) {
+            $rawTarget = if ($LinkOrElement.NavigateUri.OriginalString) {
+                $LinkOrElement.NavigateUri.OriginalString
+            } else {
+                $LinkOrElement.NavigateUri.AbsoluteUri
+            }
+        }
+    } elseif ($LinkOrElement.Tag) {
+        $urlProp = $LinkOrElement.Tag.PSObject.Properties['Url']
+        if ($urlProp -and $urlProp.Value) {
+            $rawTarget = [string]$urlProp.Value
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($rawTarget)) { return $null }
+
+    $isWeb = ($rawTarget -match '^https?://')
+    if (-not $isWeb -and -not $localPath) {
+        if ($rawTarget -match '^file://') {
+            try { $localPath = ([System.Uri]::new($rawTarget)).LocalPath } catch {}
+        } else {
+            $localPath = $rawTarget
+        }
+    }
+    if (-not $title) { $title = $displayText }
+
+    return [pscustomobject]@{
+        Target        = $rawTarget
+        DisplayText   = $displayText
+        Title         = $title
+        IsWeb         = $isWeb
+        IsImageViewer = $isImageViewer
+        LocalPath     = $localPath
+    }
+}
+
+function Get-ChatLinkTargetAtPoint {
+    <# Находит Hyperlink или inline-бейдж ссылки под координатами/источником события в RichTextBox. #>
+    param(
+        $RichTextBox,
+        $OriginalSource = $null,
+        $Point = $null
+    )
+
+    if ($OriginalSource) {
+        $direct = Get-AncestorChatLinkElement -Node $OriginalSource -StopAt $RichTextBox
+        if ($direct) { return $direct }
+    }
+
+    if ($RichTextBox -and $Point -and $Point.X -ge 0 -and $Point.Y -ge 0) {
+        try {
+            $tp = $RichTextBox.GetPositionFromPoint($Point, $false)
+            if ($tp) {
+                $hit = Get-AncestorChatLinkElement -Node $tp.Parent -StopAt $RichTextBox
+                if ($hit) { return $hit }
+                if ($tp.Parent -isnot [System.Windows.Documents.Run]) {
+                    foreach ($dir in @([System.Windows.Documents.LogicalDirection]::Forward, [System.Windows.Documents.LogicalDirection]::Backward)) {
+                        $ctx = $tp.GetPointerContext($dir)
+                        if ($ctx -eq [System.Windows.Documents.TextPointerContext]::ElementStart -or
+                            $ctx -eq [System.Windows.Documents.TextPointerContext]::ElementEnd) {
+                            $adj = $tp.GetAdjacentElement($dir)
+                            $adjHit = Get-AncestorChatLinkElement -Node $adj -StopAt $RichTextBox
+                            if ($adjHit) { return $adjHit }
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    if ($RichTextBox) {
+        try {
+            if ($RichTextBox.CaretPosition) {
+                $caretHit = Get-AncestorChatLinkElement -Node $RichTextBox.CaretPosition.Parent -StopAt $RichTextBox
+                if ($caretHit) { return $caretHit }
+            }
+            if ($RichTextBox.Selection -and $RichTextBox.Selection.Start) {
+                $selHit = Get-AncestorChatLinkElement -Node $RichTextBox.Selection.Start.Parent -StopAt $RichTextBox
+                if ($selHit) { return $selHit }
+            }
+        } catch {}
+    }
+
+    return $null
+}
+
+function New-ChatContextMenuItem {
+    <# Создает MenuItem с защищенным обработчиком клика (через Tag вместо замыкания). #>
+    param(
+        [Parameter(Mandatory=$true)][string]$Header,
+        [Parameter(Mandatory=$true)][scriptblock]$OnClick,
+        $Tag = $null,
+        [string]$ToolTipText = ""
+    )
+    $mi = [System.Windows.Controls.MenuItem]::new()
+    $mi.Header = $Header
+    if ($ToolTipText) { $mi.ToolTip = $ToolTipText }
+    $mi.Tag = [pscustomobject]@{
+        Data    = $Tag
+        Handler = $OnClick
+    }
+    $mi.Add_Click({
+        param($s, $e)
+        if ($s.Tag -and $s.Tag.Handler) {
+            try { & $s.Tag.Handler $s.Tag.Data } catch {}
+        }
+    })
+    return $mi
+}
+
+function Update-TxtChatLogContextMenu {
+    <# Динамически заполняет контекстное меню ПКМ для ссылок и выделенного текста в TxtChatLog. #>
+    param(
+        [Parameter(Mandatory=$true)]$RichTextBox,
+        [Parameter(Mandatory=$true)][System.Windows.Controls.ContextMenu]$ContextMenu,
+        $OriginalSource = $null,
+        $Point = $null
+    )
+
+    if (Test-HasInnerContextMenuOwner -Node $OriginalSource -StopAt $RichTextBox) {
+        return $false
+    }
+
+    $ContextMenu.Items.Clear()
+
+    $linkElem = Get-ChatLinkTargetAtPoint -RichTextBox $RichTextBox -OriginalSource $OriginalSource -Point $Point
+    $linkInfo = Get-ChatHyperlinkInfo -LinkOrElement $linkElem
+
+    if ($linkInfo) {
+        $copyLabel = if ($linkInfo.IsWeb) { "📋 Копировать ссылку" } else { "📋 Копировать путь" }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header $copyLabel -ToolTipText $linkInfo.Target -Tag $linkInfo.Target -OnClick {
+            param($val)
+            [void](Set-ClipboardTextSafe -Text ([string]$val))
+        }))
+
+        if ($linkInfo.IsImageViewer -and $linkInfo.LocalPath) {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "🖼️ Открыть просмотрщик изображений" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo -OnClick {
+                param($info)
+                if ($info -and $info.LocalPath -and (Get-Command Show-ImageViewerWindow -ErrorAction SilentlyContinue)) {
+                    Show-ImageViewerWindow -FilePath $info.LocalPath -Title $info.Title
+                }
+            }))
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📁 Показать в папке (Проводник)" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) { [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$p`"") | Out-Null }
+            }))
+        } elseif ($linkInfo.IsWeb -and $linkInfo.Target -notmatch '\.exe($|\?)') {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "🌐 Открыть в браузере" -ToolTipText $linkInfo.Target -Tag $linkInfo.Target -OnClick {
+                param($url)
+                if ($url -and $url -notmatch '\.exe($|\?)') {
+                    Start-Process $url
+                }
+            }))
+        } elseif ($linkInfo.LocalPath -and $linkInfo.LocalPath -notmatch '\.exe($|\?)') {
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📂 Открыть файл" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) {
+                    $psi = [System.Diagnostics.ProcessStartInfo]::new([string]$p)
+                    $psi.UseShellExecute = $true
+                    [System.Diagnostics.Process]::Start($psi) | Out-Null
+                }
+            }))
+            [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📁 Показать в папке (Проводник)" -ToolTipText $linkInfo.LocalPath -Tag $linkInfo.LocalPath -OnClick {
+                param($p)
+                if ($p) { [System.Diagnostics.Process]::Start("explorer.exe", "/select,`"$p`"") | Out-Null }
+            }))
+        }
+    }
+
+    $selText = ""
+    try {
+        if ($RichTextBox.Selection -and $RichTextBox.Selection.Text) {
+            $selText = $RichTextBox.Selection.Text.Trim()
+        }
+    } catch {}
+
+    if ($selText.Length -gt 0) {
+        if ($ContextMenu.Items.Count -gt 0) {
+            [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+        }
+        $copySelHeader = if ($linkInfo) { "📋 Копировать выделенное" } else { "📋 Копировать" }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header $copySelHeader -Tag $selText -OnClick {
+            param($txt)
+            [void](Set-ClipboardTextSafe -Text ([string]$txt))
+        }))
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "💬 Ответить (цитировать)" -Tag $selText -OnClick {
+            param($txt)
+            if ($txt -and (Get-Command Set-ActiveQuote -ErrorAction SilentlyContinue)) {
+                Set-ActiveQuote -QuoteText ([string]$txt)
+            }
+        }))
+    }
+
+    if ($RichTextBox.Document -and $RichTextBox.Document.Blocks.Count -gt 0) {
+        if ($ContextMenu.Items.Count -gt 0) {
+            [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+        }
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "☑ Выделить всё" -Tag $RichTextBox -OnClick {
+            param($rtb)
+            if ($rtb) { $rtb.SelectAll() }
+        }))
+    }
+
+    return ($ContextMenu.Items.Count -gt 0)
+}
+
 function New-ChatImageHyperlink {
     param(
         [Parameter(Mandatory=$true)][string]$LinkText,
@@ -4279,27 +4798,10 @@ function Parse-InlineMarkdownRuns {
                 $runs.Add($iconRun)
                 $runs.Add((New-ChatImageHyperlink -LinkText $dispImgLabel -ImagePath $resolvedImg -DisplayTitle $dispImgLabel))
             } elseif ($rawImgUrl -match '^https?://' -and $rawImgUrl -notmatch '\.exe($|\?)') {
-                try {
-                    $hl = [System.Windows.Documents.Hyperlink]::new()
-                    $hl.NavigateUri = [System.Uri]::new($rawImgUrl)
-                    $hl.Inlines.Add([System.Windows.Documents.Run]::new("🖼️ $dispImgLabel"))
-                    $hl.Foreground = Get-CachedBrush "#4FC1FF"
-                    $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $hl.ToolTip = $rawImgUrl
-                    $hl.Cursor = [System.Windows.Input.Cursors]::Hand
-                    $hl.Add_RequestNavigate({
-                        param($s, $e)
-                        try {
-                            if ($e.Uri.AbsoluteUri -notmatch '\.exe($|\?)') {
-                                Start-Process $e.Uri.AbsoluteUri
-                            }
-                        } catch {}
-                    })
-                    $runs.Add($hl)
-                } catch {
-                    $run = [System.Windows.Documents.Run]::new("🖼️ $dispImgLabel")
-                    $run.Foreground = Get-CachedBrush "#E2C08D"
-                    $runs.Add($run)
+                $hl = New-ChatWebHyperlink -DisplayText "🖼️ $dispImgLabel" -Url $rawImgUrl -FallbackColor "#E2C08D" -FallbackUnderline $false
+                $runs.Add($hl)
+                if ($hl -is [System.Windows.Documents.Hyperlink]) {
+                    $runs.Add((New-ChatLinkCopyBadge -Url $rawImgUrl -FontSize $FontSize))
                 }
             } else {
                 if ($null -ne $CollectedImages -and (Test-IsImageFilePath -Path $rawImgUrl)) {
@@ -4336,29 +4838,10 @@ function Parse-InlineMarkdownRuns {
                 }
                 $runs.Add((New-ChatImageHyperlink -LinkText $linkText -ImagePath $resolvedLinkImg -DisplayTitle $linkText))
             } elseif ($linkUrl -notmatch '\.exe($|\?)' -and ($linkUrl -match '^https?://' -or $linkUrl -match '^file://')) {
-                try {
-                    $hl = [System.Windows.Documents.Hyperlink]::new()
-                    $hl.NavigateUri = [System.Uri]::new($linkUrl)
-                    $hlRun = [System.Windows.Documents.Run]::new($linkText)
-                    $hl.Inlines.Add($hlRun)
-                    $hl.Foreground = Get-CachedBrush "#4FC1FF"
-                    $hl.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $hl.ToolTip = $linkUrl
-                    $hl.Cursor = [System.Windows.Input.Cursors]::Hand
-                    $hl.Add_RequestNavigate({
-                        param($s, $e)
-                        try {
-                            if ($e.Uri.AbsoluteUri -notmatch '\.exe($|\?)') {
-                                Start-Process $e.Uri.AbsoluteUri
-                            }
-                        } catch {}
-                    })
-                    $runs.Add($hl)
-                } catch {
-                    $run = [System.Windows.Documents.Run]::new($linkText)
-                    $run.Foreground = Get-CachedBrush "#4FC1FF"
-                    $run.TextDecorations = [System.Windows.TextDecorations]::Underline
-                    $runs.Add($run)
+                $hl = New-ChatWebHyperlink -DisplayText $linkText -Url $linkUrl -FallbackColor "#4FC1FF" -FallbackUnderline $true
+                $runs.Add($hl)
+                if ($hl -is [System.Windows.Documents.Hyperlink] -and $linkUrl -match '^https?://') {
+                    $runs.Add((New-ChatLinkCopyBadge -Url $linkUrl -FontSize $FontSize))
                 }
             } else {
                 $run = [System.Windows.Documents.Run]::new($linkText)
@@ -4557,10 +5040,16 @@ function New-ChatImageCard {
             $tReset = [System.Windows.Threading.DispatcherTimer]::new()
             $tReset.Interval = [TimeSpan]::FromMilliseconds(1800)
             $tReset.Add_Tick({
-                $btnRef.Content = "📎 Прикрепить"
-                $btnRef.Background = Get-CachedBrush "#1F4B85" metal
-                $btnRef.BorderBrush = Get-CachedBrush "#388BFD" metal
-                $tReset.Stop()
+                param($s, $ev)
+                try {
+                    if ($btnRef) {
+                        $btnRef.Content = "📎 Прикрепить"
+                        $btnRef.Background = Get-CachedBrush "#1F4B85" metal
+                        $btnRef.BorderBrush = Get-CachedBrush "#388BFD" metal
+                    }
+                } finally {
+                    try { $s.Stop() } catch {}
+                }
             }.GetNewClosure())
             $info.Timer = $tReset
             $tReset.Start()
@@ -4737,6 +5226,111 @@ function Add-ChatImageCards {
     }
 }
 
+function Get-ControlSelectedTextSafe {
+    <# Безопасно получает выделенный текст из RichTextBox или TextBox. #>
+    param($Control)
+    if (-not $Control) { return "" }
+    try {
+        if ($Control -is [System.Windows.Controls.RichTextBox]) {
+            if ($Control.Selection) { return [string]$Control.Selection.Text }
+        } elseif ($Control -is [System.Windows.Controls.TextBox]) {
+            return [string]$Control.SelectedText
+        }
+    } catch {}
+    return ""
+}
+
+function Update-ChatSelectionPopupState {
+    <# Обновляет отложенное всплывающее меню выделения ("Ответить" / "Копировать") для RichTextBox и блоков кода. #>
+    param(
+        $SourceControl,
+        [string]$SelectedText = ""
+    )
+    if ($global:SelectionTimer) {
+        $global:SelectionTimer.Stop()
+    }
+    $trimmed = if ($SelectedText) { $SelectedText.Trim() } else { "" }
+    if ($trimmed.Length -gt 0) {
+        $global:ActiveSelectionSource = $SourceControl
+        $global:PendingSelectionText = $trimmed
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Start()
+        }
+    } else {
+        $global:PendingSelectionText = ""
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    }
+}
+
+function Update-CodeBoxContextMenu {
+    <# Динамически формирует меню ПКМ для текстового поля блока кода (Копировать, Ответить/цитировать, Копировать весь код). #>
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Controls.TextBox]$TextBox,
+        [Parameter(Mandatory=$true)][System.Windows.Controls.ContextMenu]$ContextMenu
+    )
+    $ContextMenu.Items.Clear()
+    $selText = if ($TextBox.SelectedText) { $TextBox.SelectedText.Trim() } else { "" }
+    if ($selText.Length -gt 0) {
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📋 Копировать" -Tag $selText -OnClick {
+            param($txt)
+            [void](Set-ClipboardTextSafe -Text ([string]$txt))
+        }))
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "💬 Ответить (цитировать)" -Tag $selText -OnClick {
+            param($txt)
+            if ($txt -and (Get-Command Set-ActiveQuote -ErrorAction SilentlyContinue)) {
+                Set-ActiveQuote -QuoteText ([string]$txt)
+            }
+        }))
+        [void]$ContextMenu.Items.Add([System.Windows.Controls.Separator]::new())
+    }
+    if ($TextBox.Text) {
+        [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "📋 Копировать весь код" -Tag $TextBox.Text -OnClick {
+            param($fullCode)
+            [void](Set-ClipboardTextSafe -Text ([string]$fullCode))
+        }))
+    }
+    [void]$ContextMenu.Items.Add((New-ChatContextMenuItem -Header "☑ Выделить всё" -Tag $TextBox -OnClick {
+        param($tb)
+        if ($tb) { $tb.SelectAll() }
+    }))
+    return ($ContextMenu.Items.Count -gt 0)
+}
+
+function Register-CodeBlockSelectionHandlers {
+    <# Подключает к TextBox блока кода единое выделение ("Ответить" / "Копировать") и контекстное меню ПКМ. #>
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.TextBox]$TextBox)
+
+    $TextBox.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+    $TextBox.ContextMenu.PlacementTarget = $TextBox
+
+    $TextBox.Add_SelectionChanged({
+        param($s, $e)
+        Update-ChatSelectionPopupState -SourceControl $s -SelectedText $s.SelectedText
+    })
+    $TextBox.Add_PreviewMouseWheel({
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+    $TextBox.Add_PreviewMouseRightButtonDown({
+        if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+    $TextBox.Add_ContextMenuOpening({
+        param($s, $e)
+        if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+        $hasItems = Update-CodeBoxContextMenu -TextBox $s -ContextMenu $s.ContextMenu
+        if (-not $hasItems) { $e.Handled = $true }
+    })
+}
+
 function Append-MarkdownFormatted {
     param(
         [Parameter(Mandatory=$true)][string]$Text,
@@ -4852,6 +5446,7 @@ function Append-MarkdownFormatted {
             $txtBox.AcceptsReturn = $true
             $txtBox.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $txtBox.Padding = [System.Windows.Thickness]::new(8, 6, 8, 8)
+            Register-CodeBlockSelectionHandlers -TextBox $txtBox
             $dock.Children.Add($txtBox) | Out-Null
 
             $border.Child = $dock
@@ -4860,7 +5455,7 @@ function Append-MarkdownFormatted {
             continue
         }
 
-        # 2. Markdown Таблицы: последовательность строк с разделителем |
+        # 2. Markdown Таблицы: последовательность строк с разделителем | -> нативный выделяемый FlowDocument Table
         if ($line -match '^\|.+\|$') {
             $tableLines = [System.Collections.Generic.List[string]]::new()
             while ($i -lt $len -and $lines[$i] -match '^\|.+\|$') {
@@ -4875,79 +5470,115 @@ function Append-MarkdownFormatted {
             }
             if ($rows.Count -ge 2) {
                 $colCount = ($rows | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum
-                $tblBorder = [System.Windows.Controls.Border]::new()
-                $tblBorder.Background = Get-CachedBrush "#18181A"
-                $tblBorder.BorderBrush = Get-CachedBrush "#3E3E42"
-                $tblBorder.BorderThickness = [System.Windows.Thickness]::new(1)
-                $tblBorder.CornerRadius = (New-ThemeCorner 4)
-                $tblBorder.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
+                if ($colCount -ge 1) {
+                    $colAligns = for ($c = 0; $c -lt $colCount; $c++) { [System.Windows.TextAlignment]::Left }
+                    $colMaxLens = for ($c = 0; $c -lt $colCount; $c++) { 8 }
+                    $renderRows = [System.Collections.Generic.List[psobject]]::new()
+                    $isHeaderPhase = $true
 
-                $grid = [System.Windows.Controls.Grid]::new()
-                for ($c = 0; $c -lt $colCount; $c++) {
-                    $cd = [System.Windows.Controls.ColumnDefinition]::new()
-                    $cd.Width = [System.Windows.GridLength]::Auto
-                    $grid.ColumnDefinitions.Add($cd)
-                }
-
-                $tableImages = [System.Collections.Generic.List[psobject]]::new()
-                $isHeader = $true
-                $gridRow = 0
-                for ($r = 0; $r -lt $rows.Count; $r++) {
-                    $rowCells = $rows[$r]
-                    $isSep = $true
-                    foreach ($cell in $rowCells) {
-                        if ($cell -notmatch '^-+(:?)$' -and $cell -notmatch '^:?-+:?$') {
-                            $isSep = $false
-                            break
+                    foreach ($rowCells in $rows) {
+                        $isSep = $true
+                        foreach ($cell in $rowCells) {
+                            if ($cell -notmatch '^-+(:?)$' -and $cell -notmatch '^:?-+:?$') {
+                                $isSep = $false
+                                break
+                            }
                         }
-                    }
-                    if ($isSep) {
-                        $isHeader = $false
-                        continue
+                        if ($isSep) {
+                            for ($c = 0; $c -lt [math]::Min($colCount, $rowCells.Length); $c++) {
+                                $sc = $rowCells[$c].Trim()
+                                if ($sc -match '^:-+:$') {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Center
+                                } elseif ($sc -match '^-+:$') {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Right
+                                } else {
+                                    $colAligns[$c] = [System.Windows.TextAlignment]::Left
+                                }
+                            }
+                            $isHeaderPhase = $false
+                            continue
+                        }
+                        for ($c = 0; $c -lt [math]::Min($colCount, $rowCells.Length); $c++) {
+                            $plainCell = [regex]::Replace([string]$rowCells[$c], '!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\([^)]+\)', '$1$2')
+                            $plainCell = ($plainCell -replace '[`*]', '').Trim()
+                            if ($plainCell.Length -gt $colMaxLens[$c]) {
+                                $colMaxLens[$c] = $plainCell.Length
+                            }
+                        }
+                        [void]$renderRows.Add([pscustomobject]@{
+                            Cells    = $rowCells
+                            IsHeader = $isHeaderPhase
+                        })
                     }
 
-                    $rd = [System.Windows.Controls.RowDefinition]::new()
-                    $grid.RowDefinitions.Add($rd)
+                    $tbl = [System.Windows.Documents.Table]::new()
+                    $tbl.CellSpacing = 0
+                    $tbl.Background = Get-CachedBrush "#18181A"
+                    $tbl.BorderBrush = Get-CachedBrush "#3E3E42"
+                    $tbl.BorderThickness = [System.Windows.Thickness]::new(1)
+                    $tbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
 
                     for ($c = 0; $c -lt $colCount; $c++) {
-                        $cellText = if ($c -lt $rowCells.Length) { $rowCells[$c] } else { "" }
-                        $cellBorder = [System.Windows.Controls.Border]::new()
-                        $cellBorder.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
-                        $cellBorder.BorderBrush = Get-CachedBrush "#2D2D30"
-                        $cellBorder.BorderThickness = [System.Windows.Thickness]::new(0, 0, 1, 1)
-
-                        if ($isHeader) {
-                            $cellBorder.Background = Get-CachedBrush "#252528"
-                        } elseif ($gridRow % 2 -eq 1) {
-                            $cellBorder.Background = Get-CachedBrush "#1F1F22"
-                        }
-
-                        $tb = [System.Windows.Controls.TextBlock]::new()
-                        $tb.FontSize = $effFontSize
-                        $tb.FontFamily = [System.Windows.Media.FontFamily]::new("Segoe UI, Consolas")
-                        $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-                        $tb.LineHeight = [math]::Round([math]::Max(19.0, $effFontSize * 1.45))
-                        $tb.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
-
-                        $cellColor = if ($isHeader) { "#4EC9B0" } else { "#D4D4D4" }
-                        $cellInlines = Parse-InlineMarkdownRuns -LineText $cellText -BaseColor $cellColor -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $tableImages
-                        foreach ($cinl in $cellInlines) {
-                            if ($isHeader) { $cinl.FontWeight = [System.Windows.FontWeights]::Bold }
-                            $tb.Inlines.Add($cinl)
-                        }
-
-                        $cellBorder.Child = $tb
-                        [System.Windows.Controls.Grid]::SetRow($cellBorder, $gridRow)
-                        [System.Windows.Controls.Grid]::SetColumn($cellBorder, $c)
-                        $grid.Children.Add($cellBorder) | Out-Null
+                        $tc = [System.Windows.Documents.TableColumn]::new()
+                        $weight = [math]::Max(8.0, [math]::Min(55.0, [double]$colMaxLens[$c] + 2.0))
+                        $tc.Width = [System.Windows.GridLength]::new($weight, [System.Windows.GridUnitType]::Star)
+                        [void]$tbl.Columns.Add($tc)
                     }
-                    $gridRow++
-                }
-                $tblBorder.Child = $grid
-                $container = [System.Windows.Documents.BlockUIContainer]::new($tblBorder)
-                $doc.Blocks.Add($container)
-                if ($tableImages.Count -gt 0) {
-                    Add-ChatImageCards -Images $tableImages -Document $doc -FontSize $effFontSize -LeftMargin 0.0
+
+                    $rg = [System.Windows.Documents.TableRowGroup]::new()
+                    $tableImages = [System.Collections.Generic.List[psobject]]::new()
+                    $cellLineHeight = [math]::Round([math]::Max(19.0, $effFontSize * 1.45))
+                    $cellFontFamily = [System.Windows.Media.FontFamily]::new("Segoe UI, Consolas")
+                    $bodyRowIdx = 0
+
+                    for ($rr = 0; $rr -lt $renderRows.Count; $rr++) {
+                        $rInfo = $renderRows[$rr]
+                        $rowCells = $rInfo.Cells
+                        $rowIsHeader = $rInfo.IsHeader
+                        $isLastRow = ($rr -eq ($renderRows.Count - 1))
+
+                        $tr = [System.Windows.Documents.TableRow]::new()
+                        if ($rowIsHeader) {
+                            $tr.Background = Get-CachedBrush "#252528"
+                        } elseif ($bodyRowIdx % 2 -eq 1) {
+                            $tr.Background = Get-CachedBrush "#1F1F22"
+                        }
+                        if (-not $rowIsHeader) { $bodyRowIdx++ }
+
+                        for ($c = 0; $c -lt $colCount; $c++) {
+                            $cellText = if ($c -lt $rowCells.Length) { $rowCells[$c] } else { "" }
+                            $cell = [System.Windows.Documents.TableCell]::new()
+                            $cell.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
+                            $cell.BorderBrush = Get-CachedBrush "#2D2D30"
+                            $cell.BorderThickness = [System.Windows.Thickness]::new(0, 0, $(if ($c -lt ($colCount - 1)) { 1 } else { 0 }), $(if (-not $isLastRow) { 1 } else { 0 }))
+
+                            $cellPara = [System.Windows.Documents.Paragraph]::new()
+                            $cellPara.Margin = [System.Windows.Thickness]::new(0)
+                            $cellPara.FontSize = $effFontSize
+                            $cellPara.FontFamily = $cellFontFamily
+                            $cellPara.LineHeight = $cellLineHeight
+                            $cellPara.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+                            $cellPara.TextAlignment = $colAligns[$c]
+
+                            $cellColor = if ($rowIsHeader) { "#4EC9B0" } else { "#D4D4D4" }
+                            $cellInlines = Parse-InlineMarkdownRuns -LineText $cellText -BaseColor $cellColor -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $tableImages
+                            foreach ($cinl in $cellInlines) {
+                                if ($rowIsHeader -and ($cinl -isnot [System.Windows.Documents.InlineUIContainer])) {
+                                    $cinl.FontWeight = [System.Windows.FontWeights]::Bold
+                                }
+                                [void]$cellPara.Inlines.Add($cinl)
+                            }
+                            [void]$cell.Blocks.Add($cellPara)
+                            [void]$tr.Cells.Add($cell)
+                        }
+                        [void]$rg.Rows.Add($tr)
+                    }
+
+                    [void]$tbl.RowGroups.Add($rg)
+                    $doc.Blocks.Add($tbl)
+                    if ($tableImages.Count -gt 0) {
+                        Add-ChatImageCards -Images $tableImages -Document $doc -FontSize $effFontSize -LeftMargin 0.0
+                    }
                 }
             }
             continue
@@ -4986,7 +5617,9 @@ function Append-MarkdownFormatted {
 
             $inlines = Parse-InlineMarkdownRuns -LineText $headerText -BaseColor $hColor -FontSize $hSize -Workspace $effWorkspace -ConversationId $effConvId
             foreach ($inl in $inlines) {
-                $inl.FontWeight = [System.Windows.FontWeights]::Bold
+                if ($inl -isnot [System.Windows.Documents.InlineUIContainer]) {
+                    $inl.FontWeight = [System.Windows.FontWeights]::Bold
+                }
                 $p.Inlines.Add($inl)
             }
             $doc.Blocks.Add($p)
@@ -4994,36 +5627,32 @@ function Append-MarkdownFormatted {
             continue
         }
 
-        # 5. Блок цитаты (> text)
+        # 5. Блок цитаты (> text) -> нативный выделяемый FlowDocument Paragraph с левой полосой
         if ($line -match '^>\s?(.*)$') {
             $quoteLines = [System.Collections.Generic.List[string]]::new()
             while ($i -lt $len -and $lines[$i] -match '^>\s?(.*)$') {
                 $quoteLines.Add($matches[1])
                 $i++
             }
-            $border = [System.Windows.Controls.Border]::new()
-            $border.BorderThickness = [System.Windows.Thickness]::new(3, 0, 0, 0)
-            $border.BorderBrush = Get-CachedBrush "#007ACC"
-            $border.Background = Get-CachedBrush "#181E24"
-            $border.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
-            $border.Margin = [System.Windows.Thickness]::new(0, 3, 0, 5)
-            $border.CornerRadius = (New-ThemeCorner 0, 3, 3, 0)
-
-            $tb = [System.Windows.Controls.TextBlock]::new()
-            $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-            $tb.FontStyle = [System.Windows.FontStyles]::Italic
-            $tb.LineHeight = $calcLineHeight
-            $tb.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
+            $qp = [System.Windows.Documents.Paragraph]::new()
+            $qp.BorderThickness = [System.Windows.Thickness]::new(3, 0, 0, 0)
+            $qp.BorderBrush = Get-CachedBrush "#007ACC"
+            $qp.Background = Get-CachedBrush "#181E24"
+            $qp.Foreground = Get-CachedBrush "#A0A0A0"
+            $qp.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+            $qp.Margin = [System.Windows.Thickness]::new(0, 3, 0, 5)
+            $qp.FontSize = $effFontSize
+            $qp.FontStyle = [System.Windows.FontStyles]::Italic
+            $qp.LineHeight = $calcLineHeight
+            $qp.LineStackingStrategy = [System.Windows.LineStackingStrategy]::BlockLineHeight
 
             $quoteImages = [System.Collections.Generic.List[psobject]]::new()
             for ($ql = 0; $ql -lt $quoteLines.Count; $ql++) {
-                if ($ql -gt 0) { $tb.Inlines.Add([System.Windows.Documents.LineBreak]::new()) }
+                if ($ql -gt 0) { $qp.Inlines.Add([System.Windows.Documents.LineBreak]::new()) }
                 $inlines = Parse-InlineMarkdownRuns -LineText $quoteLines[$ql] -BaseColor "#A0A0A0" -FontSize $effFontSize -Workspace $effWorkspace -ConversationId $effConvId -CollectedImages $quoteImages
-                foreach ($inl in $inlines) { $tb.Inlines.Add($inl) }
+                foreach ($inl in $inlines) { $qp.Inlines.Add($inl) }
             }
-            $border.Child = $tb
-            $container = [System.Windows.Documents.BlockUIContainer]::new($border)
-            $doc.Blocks.Add($container)
+            $doc.Blocks.Add($qp)
             if ($quoteImages.Count -gt 0) {
                 Add-ChatImageCards -Images $quoteImages -Document $doc -FontSize $effFontSize -LeftMargin 12.0
             }
@@ -5545,18 +6174,20 @@ function New-ToolGroupCard {
     $card.Child = $dock
 
     $groupObj = [PSCustomObject]@{
-        Card         = $card
-        HeaderBtn    = $headerBtn
-        ToggleBadge  = $toggleBadge
-        HeaderTitle  = $headerTitle
-        ToggleHint   = $toggleHint
-        BodyBorder   = $bodyBorder
-        BodyPanel    = $bodySp
-        ToolCount    = 0
-        TotalSeconds = 0.0
-        IsCollapsed  = [bool]$StartCollapsed
-        PendingItems = @{}
-        LazyTools    = $null
+        Card             = $card
+        ContainerBlock   = $null
+        HeaderBtn        = $headerBtn
+        ToggleBadge      = $toggleBadge
+        HeaderTitle      = $headerTitle
+        ToggleHint       = $toggleHint
+        BodyBorder       = $bodyBorder
+        BodyPanel        = $bodySp
+        ToolCount        = 0
+        TotalSeconds     = 0.0
+        IsCollapsed      = [bool]$StartCollapsed
+        PendingItems     = @{}
+        PendingToolNames = @{}
+        LazyTools        = $null
     }
 
     # Эффект наведения мыши на шапку и бейдж (используем $s - отправитель события WPF, чтобы не зависеть от замыкания переменных)
@@ -5598,6 +6229,7 @@ function New-ToolGroupCard {
     })
 
     $buc = [System.Windows.Documents.BlockUIContainer]::new($card)
+    $groupObj.ContainerBlock = $buc
     $doc = if ($Document) { $Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
     if ($doc) {
         $doc.Blocks.Add($buc)
@@ -5801,7 +6433,7 @@ function New-SystemMessageCard {
     return $groupObj
 }
 
-function Add-ToolStartToGroup([string]$toolName, $Tab = $null) {
+function Add-ToolStartToGroup([string]$toolName, $Tab = $null, [string]$ToolCallId = "") {
     $t = if ($Tab) { $Tab } else { $global:ActiveTab }
     $doc = if ($t) { $t.Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
     if ($t) {
@@ -5826,11 +6458,15 @@ function Add-ToolStartToGroup([string]$toolName, $Tab = $null) {
     $row.Tag = [DateTime]::UtcNow
     $g.BodyPanel.Children.Add($row) | Out-Null
 
-    $g.PendingItems[$toolName] = $row
+    $itemKey = if (-not [string]::IsNullOrWhiteSpace($ToolCallId)) { $ToolCallId } else { $toolName }
+    $g.PendingItems[$itemKey] = $row
+    if ($g.PSObject.Properties['PendingToolNames'] -and $null -ne $g.PendingToolNames) {
+        $g.PendingToolNames[$itemKey] = $toolName
+    }
     if ((-not $t -or $t -eq $global:ActiveTab) -and $txtChatLog) { Scroll-ChatLogToEnd }
 }
 
-function Add-ToolDoneToGroup([string]$toolName, [double]$duration, $Tab = $null) {
+function Add-ToolDoneToGroup([string]$toolName, [double]$duration, $Tab = $null, [string]$ToolCallId = "") {
     $t = if ($Tab) { $Tab } else { $global:ActiveTab }
     $doc = if ($t) { $t.Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
     if ($t) {
@@ -5849,11 +6485,15 @@ function Add-ToolDoneToGroup([string]$toolName, [double]$duration, $Tab = $null)
     $g.ToolCount++
     $g.TotalSeconds += $duration
 
-    if ($g.PendingItems.ContainsKey($toolName)) {
-        $row = $g.PendingItems[$toolName]
+    $itemKey = if (-not [string]::IsNullOrWhiteSpace($ToolCallId) -and $g.PendingItems.ContainsKey($ToolCallId)) { $ToolCallId } else { $toolName }
+    if ($g.PendingItems.ContainsKey($itemKey)) {
+        $row = $g.PendingItems[$itemKey]
         $row.Text = "  ✔️ ⚙️ [$toolName] — выполнен за $duration сек"
         $row.Foreground = (Get-CachedBrush "#4EC9B0" paper)
-        $g.PendingItems.Remove($toolName)
+        $g.PendingItems.Remove($itemKey)
+        if ($g.PSObject.Properties['PendingToolNames'] -and $null -ne $g.PendingToolNames) {
+            $g.PendingToolNames.Remove($itemKey)
+        }
     } else {
         $row = [System.Windows.Controls.TextBlock]::new()
         $row.Text = "  ✔️ ⚙️ [$toolName] — выполнен за $duration сек"
@@ -5866,17 +6506,35 @@ function Add-ToolDoneToGroup([string]$toolName, [double]$duration, $Tab = $null)
     if ((-not $t -or $t -eq $global:ActiveTab) -and $txtChatLog) { Scroll-ChatLogToEnd }
 }
 
+function Remove-EmptyActiveToolGroup($Tab = $null) {
+    $t = if ($Tab) { $Tab } else { $global:ActiveTab }
+    $g = if ($t) { $t.ActiveToolGroup } else { $global:ActiveToolGroup }
+    if (-not $g) { return }
+    if ($g.ToolCount -eq 0 -and $g.PendingItems.Count -eq 0) {
+        $doc = if ($t) { $t.Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
+        if ($doc -and $g.ContainerBlock) {
+            try { [void]$doc.Blocks.Remove($g.ContainerBlock) } catch {}
+        }
+        if ($t) { $t.ActiveToolGroup = $null }
+        if (-not $t -or $t -eq $global:ActiveTab) { $global:ActiveToolGroup = $null }
+    }
+}
+
 function Finalize-ActiveToolGroup($Tab = $null) {
     $t = if ($Tab) { $Tab } else { $global:ActiveTab }
     $g = if ($t) { $t.ActiveToolGroup } else { $global:ActiveToolGroup }
     if ($g) {
         foreach ($k in @($g.PendingItems.Keys)) {
             $row = $g.PendingItems[$k]
-            $row.Text = "  ✔️ ⚙️ [$k] — завершено"
+            $dispName = if ($g.PSObject.Properties['PendingToolNames'] -and $g.PendingToolNames -and $g.PendingToolNames.ContainsKey($k)) { $g.PendingToolNames[$k] } else { $k }
+            $row.Text = "  ✔️ ⚙️ [$dispName] — завершено"
             $row.Foreground = (Get-CachedBrush "#4EC9B0" paper)
             $g.ToolCount++
         }
         $g.PendingItems.Clear()
+        if ($g.PSObject.Properties['PendingToolNames'] -and $g.PendingToolNames) {
+            $g.PendingToolNames.Clear()
+        }
 
         $durStr = if ($g.TotalSeconds -gt 0) { " • $([math]::Round($g.TotalSeconds, 2)) сек" } else { "" }
         $g.HeaderTitle.Text = "⚙️ Вызовы инструментов ($($g.ToolCount) операций)$durStr"
@@ -5913,6 +6571,1122 @@ function Add-HistoryToolGroupCard($toolsList, $Document = $null) {
     }
     $card.HeaderTitle.Text = "⚙️ Вызовы инструментов ($($card.ToolCount) операций)"
     $card.ToggleHint.Text = "▶ Развернуть ($($card.ToolCount))"
+}
+
+# --- Поддержка двустороннего протокола ACP (agy acp --stdio) и интерактивных опросов ---
+if (-not ('AcpPipeProcess' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class AcpPipeProcess : IDisposable {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcess(
+        string lpApplicationName, string lpCommandLine,
+        IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
+        bool bInheritHandles, uint dwCreationFlags,
+        IntPtr lpEnvironment, string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(IntPtr hThread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    public Process Process { get; private set; }
+    public StreamWriter StdinWriter { get; private set; }
+    public StreamReader StdoutReader { get; private set; }
+    public StreamReader StderrReader { get; private set; }
+    private AnonymousPipeServerStream _inPipe;
+    private AnonymousPipeServerStream _outPipe;
+    private AnonymousPipeServerStream _errPipe;
+
+    // Запускает дочерний ACP-процесс с явными Win32 anonymous pipes (без проблем буферизации/ожидания StandardInput в .NET 4.x Process)
+    public static AcpPipeProcess Start(string exePath, string args, string workingDirectory) {
+        var ap = new AcpPipeProcess();
+        ap._inPipe  = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
+        ap._outPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        ap._errPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+
+        PROCESS_INFORMATION pi = new PROCESS_INFORMATION();
+        bool inRef = false, outRef = false, errRef = false;
+        try {
+            ap._inPipe.ClientSafePipeHandle.DangerousAddRef(ref inRef);
+            ap._outPipe.ClientSafePipeHandle.DangerousAddRef(ref outRef);
+            ap._errPipe.ClientSafePipeHandle.DangerousAddRef(ref errRef);
+
+            var si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            si.dwFlags = 0x00000100; // STARTF_USESTDHANDLES
+            si.hStdInput  = ap._inPipe.ClientSafePipeHandle.DangerousGetHandle();
+            si.hStdOutput = ap._outPipe.ClientSafePipeHandle.DangerousGetHandle();
+            si.hStdError  = ap._errPipe.ClientSafePipeHandle.DangerousGetHandle();
+
+            string cmdLine = "\"" + exePath + "\"" + (string.IsNullOrEmpty(args) ? "" : " " + args);
+            const uint CREATE_SUSPENDED = 0x00000004;
+            const uint CREATE_NO_WINDOW = 0x08000000;
+            bool started = CreateProcess(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, CREATE_SUSPENDED | CREATE_NO_WINDOW, IntPtr.Zero, workingDirectory, ref si, out pi);
+            if (!started) {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            if (inRef) { ap._inPipe.ClientSafePipeHandle.DangerousRelease(); inRef = false; }
+            if (outRef) { ap._outPipe.ClientSafePipeHandle.DangerousRelease(); outRef = false; }
+            if (errRef) { ap._errPipe.ClientSafePipeHandle.DangerousRelease(); errRef = false; }
+
+            ap._inPipe.DisposeLocalCopyOfClientHandle();
+            ap._outPipe.DisposeLocalCopyOfClientHandle();
+            ap._errPipe.DisposeLocalCopyOfClientHandle();
+
+            ap.Process = Process.GetProcessById(pi.dwProcessId);
+            ResumeThread(pi.hThread);
+
+            ap.StdinWriter  = new StreamWriter(ap._inPipe, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            ap.StdoutReader = new StreamReader(ap._outPipe, Encoding.UTF8);
+            ap.StderrReader = new StreamReader(ap._errPipe, Encoding.UTF8);
+            return ap;
+        } catch {
+            if (inRef) try { ap._inPipe.ClientSafePipeHandle.DangerousRelease(); } catch {}
+            if (outRef) try { ap._outPipe.ClientSafePipeHandle.DangerousRelease(); } catch {}
+            if (errRef) try { ap._errPipe.ClientSafePipeHandle.DangerousRelease(); } catch {}
+            ap.Dispose();
+            throw;
+        } finally {
+            if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+        }
+    }
+
+    public void CloseStdin() {
+        try {
+            if (StdinWriter != null) {
+                StdinWriter.Close();
+                StdinWriter = null;
+            }
+        } catch {}
+    }
+
+    public void Dispose() {
+        try { if (StdinWriter != null) StdinWriter.Dispose(); } catch {}
+        try { if (StdoutReader != null) StdoutReader.Dispose(); } catch {}
+        try { if (StderrReader != null) StderrReader.Dispose(); } catch {}
+        try { if (_inPipe != null) _inPipe.Dispose(); } catch {}
+        try { if (_outPipe != null) _outPipe.Dispose(); } catch {}
+        try { if (_errPipe != null) _errPipe.Dispose(); } catch {}
+        try { if (Process != null) Process.Dispose(); } catch {}
+    }
+}
+"@
+}
+
+function Select-AcpEffectiveMode {
+    <#
+    .SYNOPSIS
+        Подбирает допустимый режим ACP (default/accept-edits/plan/auto) из списка доступных режимов сессии.
+    #>
+    param(
+        [string]$RequestedMode,
+        $AvailableModes
+    )
+    $modeIds = [System.Collections.Generic.List[string]]::new()
+    foreach ($m in @($AvailableModes)) {
+        if (-not $m) { continue }
+        $idVal = if ($m -is [string]) { $m.Trim() } elseif ($m.PSObject.Properties['id']) { [string]$m.id } else { "" }
+        if (-not [string]::IsNullOrWhiteSpace($idVal)) { [void]$modeIds.Add($idVal.Trim()) }
+    }
+    if ($modeIds.Count -eq 0) { return $null }
+
+    $req = if ($RequestedMode) { $RequestedMode.Trim() } else { "" }
+    if ($req) {
+        foreach ($avail in $modeIds) {
+            if ($avail -ieq $req) { return $avail }
+        }
+    }
+    # На Windows без песочницы Win11 24H2 сервер ACP вместо auto предлагает default
+    foreach ($avail in $modeIds) {
+        if ($avail -ieq "default") { return $avail }
+    }
+    return $modeIds[0]
+}
+
+function Parse-AcpStreamMessage {
+    <#
+    .SYNOPSIS
+        Разбирает одну NDJSON-строку из вывода agy acp --stdio в нормализованный объект события.
+    #>
+    param([string]$Line)
+    if ([string]::IsNullOrWhiteSpace($Line)) {
+        return [pscustomobject]@{ Type = "empty" }
+    }
+    $obj = $null
+    try {
+        $obj = $Line | ConvertFrom-Json
+    } catch {
+        return [pscustomobject]@{ Type = "non_json"; Line = $Line }
+    }
+    if ($null -eq $obj) {
+        return [pscustomobject]@{ Type = "non_json"; Line = $Line }
+    }
+
+    $hasId = ($obj.PSObject.Properties['id'] -and $null -ne $obj.id)
+    $hasMethod = ($obj.PSObject.Properties['method'] -and -not [string]::IsNullOrWhiteSpace([string]$obj.method))
+
+    if ($hasId -and $hasMethod) {
+        return [pscustomobject]@{
+            Type   = "server_request"
+            Id     = $obj.id
+            Method = [string]$obj.method
+            Params = $obj.params
+        }
+    }
+
+    if ($hasId -and -not $hasMethod) {
+        return [pscustomobject]@{
+            Type   = "rpc_response"
+            Id     = $obj.id
+            Result = if ($obj.PSObject.Properties['result']) { $obj.result } else { $null }
+            Error  = if ($obj.PSObject.Properties['error']) { $obj.error } else { $null }
+        }
+    }
+
+    if ($hasMethod -and [string]$obj.method -eq "session/update" -and $obj.params -and $obj.params.update) {
+        $upd = $obj.params.update
+        $uType = if ($upd.PSObject.Properties['sessionUpdate']) { [string]$upd.sessionUpdate } else { "" }
+        switch ($uType) {
+            "agent_message_chunk" {
+                $sb = [System.Text.StringBuilder]::new()
+                foreach ($blk in @($upd.content)) {
+                    if ($blk -and $blk.PSObject.Properties['text'] -and $null -ne $blk.text) {
+                        [void]$sb.Append([string]$blk.text)
+                    }
+                }
+                return [pscustomobject]@{ Type = "token"; Text = $sb.ToString() }
+            }
+            "agent_thought_chunk" {
+                return [pscustomobject]@{ Type = "thought" }
+            }
+            { $_ -eq "tool_call" -or $_ -eq "tool_call_update" } {
+                $tcId = if ($upd.PSObject.Properties['toolCallId']) { [string]$upd.toolCallId } else { "" }
+                $tcName = if ($upd.PSObject.Properties['name'] -and -not [string]::IsNullOrWhiteSpace([string]$upd.name)) {
+                    [string]$upd.name
+                } elseif ($upd.PSObject.Properties['title'] -and -not [string]::IsNullOrWhiteSpace([string]$upd.title)) {
+                    [string]$upd.title
+                } else {
+                    "tool"
+                }
+                $tcStatus = if ($upd.PSObject.Properties['status']) { [string]$upd.status } else { "" }
+                return [pscustomobject]@{
+                    Type       = "tool_update"
+                    ToolCallId = $tcId
+                    Name       = $tcName
+                    Status     = $tcStatus
+                }
+            }
+            "usage_update" {
+                return [pscustomobject]@{
+                    Type = "usage_update"
+                    Used = if ($upd.PSObject.Properties['used']) { $upd.used } else { $null }
+                    Size = if ($upd.PSObject.Properties['size']) { $upd.size } else { $null }
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{ Type = "activity" }
+}
+
+function Parse-AcpElicitationSchema {
+    <#
+    .SYNOPSIS
+        Преобразует JSON-схему elicitation/create в структурированный список вопросов и вариантов ответа.
+    #>
+    param($Params)
+
+    $msg = if ($Params -and $Params.PSObject.Properties['message'] -and -not [string]::IsNullOrWhiteSpace([string]$Params.message)) {
+        [string]$Params.message
+    } else {
+        "Агент задаёт уточняющие вопросы"
+    }
+
+    $questions = [System.Collections.Generic.List[psobject]]::new()
+    $schema = if ($Params -and $Params.PSObject.Properties['requestedSchema']) { $Params.requestedSchema } else { $null }
+    if (-not $schema -or -not $schema.PSObject.Properties['properties'] -or $null -eq $schema.properties) {
+        return [pscustomobject]@{ Message = $msg; Questions = @() }
+    }
+
+    $propsObj = $schema.properties
+    $propNames = @($propsObj.PSObject.Properties | ForEach-Object { $_.Name })
+    $propMap = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
+    foreach ($p in $propsObj.PSObject.Properties) {
+        $propMap[$p.Name] = $p.Value
+    }
+
+    $requiredSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if ($schema.PSObject.Properties['required'] -and $schema.required) {
+        foreach ($rk in @($schema.required)) {
+            if ($rk) { [void]$requiredSet.Add([string]$rk) }
+        }
+    }
+
+    $consumed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+
+    # Сначала собираем стандартные вопросы q1, q2, ... с опциональными парами qN_other в порядке номеров
+    $numberedKeys = @($propNames | Where-Object { $_ -match '^q(\d+)$' } | Sort-Object { [int]([regex]::Match($_, '^q(\d+)$').Groups[1].Value) })
+    $orderedKeys = [System.Collections.Generic.List[string]]::new()
+    foreach ($nk in $numberedKeys) { [void]$orderedKeys.Add($nk) }
+    foreach ($pk in $propNames) {
+        if ($pk -notmatch '^q\d+(?:_other)?$') { [void]$orderedKeys.Add($pk) }
+    }
+    foreach ($pk in $propNames) {
+        if ($pk -match '^q(\d+)_other$' -and -not $propMap.ContainsKey("q$($Matches[1])")) {
+            [void]$orderedKeys.Add($pk)
+        }
+    }
+
+    foreach ($key in $orderedKeys) {
+        if ($consumed.Contains($key)) { continue }
+        $prop = $propMap[$key]
+        if ($null -eq $prop) { continue }
+        [void]$consumed.Add($key)
+
+        $title = if ($prop.PSObject.Properties['title'] -and -not [string]::IsNullOrWhiteSpace([string]$prop.title)) {
+            [string]$prop.title
+        } elseif ($prop.PSObject.Properties['description'] -and -not [string]::IsNullOrWhiteSpace([string]$prop.description)) {
+            [string]$prop.description
+        } else {
+            $key
+        }
+
+        $kind = "text"
+        $options = [System.Collections.Generic.List[psobject]]::new()
+
+        if ($prop.PSObject.Properties['oneOf'] -and $prop.oneOf) {
+            $kind = "single"
+            foreach ($o in @($prop.oneOf)) {
+                $cVal = if ($o.PSObject.Properties['const']) { [string]$o.const } elseif ($o.PSObject.Properties['enum'] -and $o.enum) { [string]@($o.enum)[0] } else { [string]$o }
+                $lVal = if ($o.PSObject.Properties['title'] -and -not [string]::IsNullOrWhiteSpace([string]$o.title)) { [string]$o.title } else { $cVal }
+                [void]$options.Add([pscustomobject]@{ Const = $cVal; Label = $lVal })
+            }
+        } elseif ($prop.PSObject.Properties['type'] -and [string]$prop.type -eq "array" -and $prop.PSObject.Properties['items'] -and $prop.items) {
+            $kind = "multi"
+            $itemList = if ($prop.items.PSObject.Properties['anyOf'] -and $prop.items.anyOf) {
+                $prop.items.anyOf
+            } elseif ($prop.items.PSObject.Properties['oneOf'] -and $prop.items.oneOf) {
+                $prop.items.oneOf
+            } else { $null }
+            if ($itemList) {
+                foreach ($o in @($itemList)) {
+                    $cVal = if ($o.PSObject.Properties['const']) { [string]$o.const } else { [string]$o }
+                    $lVal = if ($o.PSObject.Properties['title'] -and -not [string]::IsNullOrWhiteSpace([string]$o.title)) { [string]$o.title } else { $cVal }
+                    [void]$options.Add([pscustomobject]@{ Const = $cVal; Label = $lVal })
+                }
+            } elseif ($prop.items.PSObject.Properties['enum'] -and $prop.items.enum) {
+                foreach ($ev in @($prop.items.enum)) {
+                    [void]$options.Add([pscustomobject]@{ Const = [string]$ev; Label = [string]$ev })
+                }
+            }
+        } elseif ($prop.PSObject.Properties['enum'] -and $prop.enum) {
+            $kind = "single"
+            foreach ($ev in @($prop.enum)) {
+                [void]$options.Add([pscustomobject]@{ Const = [string]$ev; Label = [string]$ev })
+            }
+        } elseif ($prop.PSObject.Properties['type'] -and [string]$prop.type -eq "boolean") {
+            $kind = "bool"
+        }
+
+        $otherKey = $null
+        $otherDesc = $null
+        if ($key -match '^q(\d+)$') {
+            $candidateOther = "q$($Matches[1])_other"
+            if ($propMap.ContainsKey($candidateOther)) {
+                $otherKey = $candidateOther
+                [void]$consumed.Add($candidateOther)
+                $oProp = $propMap[$candidateOther]
+                if ($oProp -and $oProp.PSObject.Properties['description'] -and -not [string]::IsNullOrWhiteSpace([string]$oProp.description)) {
+                    $otherDesc = [string]$oProp.description
+                }
+            }
+        }
+
+        [void]$questions.Add([pscustomobject]@{
+            Key              = $key
+            Title            = $title
+            Kind             = $kind
+            Options          = $options.ToArray()
+            OtherKey         = $otherKey
+            OtherDescription = $otherDesc
+            Required         = $requiredSet.Contains($key)
+        })
+    }
+
+    return [pscustomobject]@{
+        Message   = $msg
+        Questions = $questions.ToArray()
+    }
+}
+
+function Build-AcpElicitationResponseContent {
+    <#
+    .SYNOPSIS
+        Собирает словарь content для ответа elicitation/create с сохранением JSON-массивов в PowerShell 5.1.
+    #>
+    param(
+        $Questions,
+        [hashtable]$SelectionsByKey
+    )
+    $content = [ordered]@{}
+    if (-not $SelectionsByKey) { return $content }
+
+    foreach ($q in @($Questions)) {
+        if (-not $q) { continue }
+        $k = [string]$q.Key
+        $val = if ($SelectionsByKey.ContainsKey($k)) { $SelectionsByKey[$k] } else { $null }
+
+        switch ($q.Kind) {
+            "single" {
+                if ($null -ne $val -and -not [string]::IsNullOrWhiteSpace([string]$val)) {
+                    $content[$k] = [string]$val
+                }
+            }
+            "multi" {
+                $arr = @($val | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+                if ($arr.Count -gt 0) {
+                    $content[$k] = [string[]]$arr
+                }
+            }
+            "bool" {
+                if ($null -ne $val) {
+                    $content[$k] = [bool]$val
+                }
+            }
+            default {
+                if ($null -ne $val -and -not [string]::IsNullOrWhiteSpace([string]$val)) {
+                    $content[$k] = ([string]$val).Trim()
+                }
+            }
+        }
+
+        if ($q.OtherKey) {
+            $ok = [string]$q.OtherKey
+            $oVal = if ($SelectionsByKey.ContainsKey($ok)) { $SelectionsByKey[$ok] } else { $null }
+            if ($null -ne $oVal -and -not [string]::IsNullOrWhiteSpace([string]$oVal)) {
+                $content[$ok] = ([string]$oVal).Trim()
+            }
+        }
+    }
+
+    return $content
+}
+
+function Prepare-ChatDocumentForInteractionCard {
+    param($Tab = $null)
+    $t = if ($Tab) { $Tab } else { $global:ActiveTab }
+    $doc = if ($t -and $t.Document) { $t.Document } elseif ($txtChatLog) { $txtChatLog.Document } else { $null }
+    if ($t) {
+        Finalize-TabStreamingBuffer -Tab $t
+        $g = $t.ActiveToolGroup
+        if ($g) {
+            foreach ($k in @($g.PendingItems.Keys)) {
+                $pName = if ($g.PSObject.Properties['PendingToolNames'] -and $g.PendingToolNames -and $g.PendingToolNames.ContainsKey($k)) { $g.PendingToolNames[$k] } else { $k }
+                if ($pName -eq "ask_question") {
+                    try { [void]$g.BodyPanel.Children.Remove($g.PendingItems[$k]) } catch {}
+                    $g.PendingItems.Remove($k)
+                    if ($g.PSObject.Properties['PendingToolNames'] -and $g.PendingToolNames) {
+                        $g.PendingToolNames.Remove($k)
+                    }
+                }
+            }
+            if ($g.ToolCount -eq 0 -and $g.PendingItems.Count -eq 0) {
+                Remove-EmptyActiveToolGroup -Tab $t
+            } else {
+                Finalize-ActiveToolGroup -Tab $t
+            }
+        }
+    }
+    return $doc
+}
+
+function Lock-ChatInteractionCard {
+    param(
+        $CardState,
+        [string]$BadgeText,
+        [string]$BadgeBgHex,
+        [string]$BorderHex,
+        [string]$SummaryText = ""
+    )
+    if (-not $CardState) { return }
+    $CardState.Completed = $true
+    foreach ($ctrl in @($CardState.Inputs)) {
+        if ($ctrl) {
+            try { $ctrl.IsEnabled = $false } catch {}
+        }
+    }
+    foreach ($btn in @($CardState.ActionButtons)) {
+        if ($btn) {
+            try { $btn.IsEnabled = $false } catch {}
+        }
+    }
+    if ($CardState.StatusBadgeText) {
+        $CardState.StatusBadgeText.Text = $BadgeText
+    }
+    if ($CardState.StatusBadge -and $BadgeBgHex) {
+        $CardState.StatusBadge.Background = (Get-CachedBrush $BadgeBgHex paper)
+    }
+    if ($CardState.Card -and $BorderHex) {
+        $CardState.Card.BorderBrush = (Get-CachedBrush $BorderHex paper)
+    }
+    if ($CardState.SummaryBlock -and -not [string]::IsNullOrWhiteSpace($SummaryText)) {
+        $CardState.SummaryBlock.Text = $SummaryText
+        $CardState.SummaryBlock.Visibility = [System.Windows.Visibility]::Visible
+    }
+    if ($CardState.HintBlock) {
+        $CardState.HintBlock.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+}
+
+function Complete-TabActiveInteraction {
+    param(
+        $Tab,
+        $Interaction,
+        $ResponseObj
+    )
+    if ($Tab) {
+        if ($Tab.PSObject.Properties['ActivePollCard']) {
+            $Tab.ActivePollCard = $null
+        }
+        if ($Tab.SyncState) {
+            $Tab.SyncState.WaitingUserInput = $false
+            $Tab.SyncState.LastStreamActivityUtc = [DateTime]::UtcNow
+        }
+    }
+    if ($Interaction) {
+        $Interaction.Response = $ResponseObj
+        try {
+            if ($Interaction.WaitHandle) {
+                $Interaction.WaitHandle.Set()
+            }
+        } catch [System.ObjectDisposedException] {} catch {}
+    }
+    if ($Tab -eq $global:ActiveTab -and $txtPromptInput -and $window -and $window.IsVisible) {
+        try { $txtPromptInput.Focus() | Out-Null } catch {}
+    }
+}
+
+function Cancel-TabActiveInteraction {
+    param(
+        $Tab,
+        [string]$Reason = "⏹ Отменено"
+    )
+    if (-not $Tab) { return }
+    $cardState = if ($Tab.PSObject.Properties['ActivePollCard']) { $Tab.ActivePollCard } else { $null }
+    if ($cardState -and -not $cardState.Completed) {
+        Lock-ChatInteractionCard -CardState $cardState -BadgeText $Reason -BadgeBgHex "#3A2828" -BorderHex "#6E4444"
+    }
+    if ($Tab.PSObject.Properties['ActivePollCard']) {
+        $Tab.ActivePollCard = $null
+    }
+    $interaction = if ($Tab.SyncState -and $Tab.SyncState.ContainsKey('PendingInteraction')) { $Tab.SyncState.PendingInteraction } else { $null }
+    if ($Tab.SyncState) {
+        $Tab.SyncState.WaitingUserInput = $false
+    }
+    if ($interaction) {
+        $interaction.Cancelled = $true
+        try {
+            if ($interaction.WaitHandle) {
+                $interaction.WaitHandle.Set()
+            }
+        } catch [System.ObjectDisposedException] {} catch {}
+    }
+}
+
+function New-ElicitationPollCard {
+    <#
+    .SYNOPSIS
+        Создаёт интерактивную карточку опроса в потоке чата для запроса elicitation/create и ждёт ответа пользователя.
+    #>
+    param(
+        $Tab = $null,
+        $Interaction = $null,
+        $Params = $null
+    )
+    $t = if ($Tab) { $Tab } else { $global:ActiveTab }
+    $doc = Prepare-ChatDocumentForInteractionCard -Tab $t
+    if (-not $doc) { return $null }
+
+    $effParams = if ($Params) { $Params } elseif ($Interaction) { $Interaction.Params } else { $null }
+    $parsed = Parse-AcpElicitationSchema -Params $effParams
+    $questions = @($parsed.Questions)
+    $qCount = $questions.Count
+
+    $card = [System.Windows.Controls.Border]::new()
+    $card.Background = (Get-CachedBrush "#1B222C" paper)
+    $card.BorderBrush = (Get-CachedBrush "#388BFD" paper)
+    $card.BorderThickness = [System.Windows.Thickness]::new(1.5)
+    $card.CornerRadius = (New-ThemeCorner 6)
+    $card.Margin = [System.Windows.Thickness]::new(0, 6, 0, 10)
+    $card.Padding = [System.Windows.Thickness]::new(12, 10, 12, 10)
+    [System.Windows.Documents.Block]::SetLineHeight($card, [double]::NaN)
+    [System.Windows.Documents.Block]::SetLineStackingStrategy($card, [System.Windows.LineStackingStrategy]::MaxHeight)
+
+    $rootSp = [System.Windows.Controls.StackPanel]::new()
+
+    # Шапка карточки опроса
+    $hdrGrid = [System.Windows.Controls.Grid]::new()
+    $hc1 = [System.Windows.Controls.ColumnDefinition]::new(); $hc1.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+    $hc2 = [System.Windows.Controls.ColumnDefinition]::new(); $hc2.Width = [System.Windows.GridLength]::Auto
+    $hdrGrid.ColumnDefinitions.Add($hc1)
+    $hdrGrid.ColumnDefinitions.Add($hc2)
+    $hdrGrid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+
+    $hdrTitle = [System.Windows.Controls.TextBlock]::new()
+    $hdrText = if ($qCount -gt 0) { "❓ Опрос агента (вопросов: $qCount)" } else { "❓ Опрос агента" }
+    $hdrTitle.Text = $hdrText
+    $hdrTitle.Foreground = (Get-CachedBrush "#58A6FF" paper)
+    $hdrTitle.FontWeight = [System.Windows.FontWeights]::Bold
+    $hdrTitle.FontSize = [math]::Max(12.0, [double]$global:CurrentFontSize)
+    $hdrTitle.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    [System.Windows.Controls.Grid]::SetColumn($hdrTitle, 0)
+    [void]$hdrGrid.Children.Add($hdrTitle)
+
+    $badgeBorder = [System.Windows.Controls.Border]::new()
+    $badgeBorder.Background = (Get-CachedBrush "#1F334D" paper)
+    $badgeBorder.BorderBrush = (Get-CachedBrush "#388BFD" paper)
+    $badgeBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $badgeBorder.CornerRadius = (New-ThemeCorner 3)
+    $badgeBorder.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
+
+    $badgeTxt = [System.Windows.Controls.TextBlock]::new()
+    $badgeTxt.Text = "⏳ Ожидает ответа"
+    $badgeTxt.Foreground = (Get-CachedBrush "#9CDCFE" paper)
+    $badgeTxt.FontSize = [math]::Max(10.0, [double]$global:CurrentFontSize - 2.0)
+    $badgeTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $badgeBorder.Child = $badgeTxt
+    [System.Windows.Controls.Grid]::SetColumn($badgeBorder, 1)
+    [void]$hdrGrid.Children.Add($badgeBorder)
+    [void]$rootSp.Children.Add($hdrGrid)
+
+    $inputsToLock = [System.Collections.Generic.List[object]]::new()
+    $questionCollectors = [System.Collections.Generic.List[psobject]]::new()
+    $cardGuid = [guid]::NewGuid().ToString("N")
+    $optFontSize = [math]::Max(11.0, [double]$global:CurrentFontSize - 0.5)
+    $smallFontSize = [math]::Max(10.5, [double]$global:CurrentFontSize - 2.0)
+
+    for ($qi = 0; $qi -lt $questions.Count; $qi++) {
+        $q = $questions[$qi]
+        $qBox = [System.Windows.Controls.Border]::new()
+        $qBox.Background = (Get-CachedBrush "#212832" paper)
+        $qBox.BorderBrush = (Get-CachedBrush "#30363D" paper)
+        $qBox.BorderThickness = [System.Windows.Thickness]::new(1)
+        $qBox.CornerRadius = (New-ThemeCorner 4)
+        $qBox.Padding = [System.Windows.Thickness]::new(10, 8, 10, 8)
+        $qBox.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+
+        $qSp = [System.Windows.Controls.StackPanel]::new()
+
+        $qHeaderGrid = [System.Windows.Controls.Grid]::new()
+        $qc1 = [System.Windows.Controls.ColumnDefinition]::new(); $qc1.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+        $qc2 = [System.Windows.Controls.ColumnDefinition]::new(); $qc2.Width = [System.Windows.GridLength]::Auto
+        $qHeaderGrid.ColumnDefinitions.Add($qc1)
+        $qHeaderGrid.ColumnDefinitions.Add($qc2)
+        $qHeaderGrid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+
+        $qTitleTb = [System.Windows.Controls.TextBlock]::new()
+        $qTitleTb.Text = "$($qi + 1). $($q.Title)"
+        $qTitleTb.Foreground = (Get-CachedBrush "#E6EDF3" paper)
+        $qTitleTb.FontWeight = [System.Windows.FontWeights]::Bold
+        $qTitleTb.FontSize = [double]$global:CurrentFontSize
+        $qTitleTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+        [System.Windows.Controls.Grid]::SetColumn($qTitleTb, 0)
+        [void]$qHeaderGrid.Children.Add($qTitleTb)
+
+        $radioList = [System.Collections.Generic.List[object]]::new()
+        $checkList = [System.Collections.Generic.List[object]]::new()
+        $boolCheck = $null
+        $textBoxMain = $null
+        $otherTextBox = $null
+        $btnClearRadio = $null
+
+        if ($q.Kind -eq "single" -and $q.Options.Count -gt 0) {
+            $btnClearRadio = [System.Windows.Controls.TextBlock]::new()
+            $btnClearRadio.Text = "Сбросить"
+            $btnClearRadio.Foreground = (Get-CachedBrush "#8B949E" paper)
+            $btnClearRadio.FontSize = $smallFontSize
+            $btnClearRadio.Margin = [System.Windows.Thickness]::new(6, 2, 0, 0)
+            $btnClearRadio.TextDecorations = [System.Windows.TextDecorations]::Underline
+            $btnClearRadio.Cursor = [System.Windows.Input.Cursors]::Hand
+            $btnClearRadio.Visibility = [System.Windows.Visibility]::Collapsed
+            $btnClearRadio.ToolTip = "Снять выбранный вариант"
+            [System.Windows.Controls.Grid]::SetColumn($btnClearRadio, 1)
+            [void]$qHeaderGrid.Children.Add($btnClearRadio)
+            [void]$inputsToLock.Add($btnClearRadio)
+        }
+
+        [void]$qSp.Children.Add($qHeaderGrid)
+
+        if ($q.Kind -eq "single") {
+            $grpName = "Poll_${cardGuid}_$($q.Key)"
+            foreach ($opt in $q.Options) {
+                $rb = [System.Windows.Controls.RadioButton]::new()
+                $rb.GroupName = $grpName
+                $rb.Tag = $opt
+                $rb.Margin = [System.Windows.Thickness]::new(2, 4, 0, 2)
+                $rb.VerticalContentAlignment = [System.Windows.VerticalAlignment]::Top
+                $rb.Foreground = (Get-CachedBrush "#D4D4D4" paper)
+                $rb.FontSize = $optFontSize
+                $rb.Cursor = [System.Windows.Input.Cursors]::Hand
+
+                $optTb = [System.Windows.Controls.TextBlock]::new()
+                $optTb.Text = $opt.Label
+                $optTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+                if ($opt.Label -match '\(Recommended\)') {
+                    $optTb.Foreground = (Get-CachedBrush "#7EE787" paper)
+                    $optTb.FontWeight = [System.Windows.FontWeights]::SemiBold
+                } else {
+                    $optTb.Foreground = (Get-CachedBrush "#D4D4D4" paper)
+                }
+                $rb.Content = $optTb
+
+                if ($btnClearRadio) {
+                    $clearBtnRef = $btnClearRadio
+                    $rb.Add_Checked({ $clearBtnRef.Visibility = [System.Windows.Visibility]::Visible }.GetNewClosure())
+                }
+                [void]$qSp.Children.Add($rb)
+                [void]$radioList.Add($rb)
+                [void]$inputsToLock.Add($rb)
+            }
+            if ($btnClearRadio) {
+                $radiosRef = $radioList
+                $clearBtnRef2 = $btnClearRadio
+                $btnClearRadio.Add_MouseLeftButtonDown({
+                    param($s, $e)
+                    if (-not $s.IsEnabled) { return }
+                    foreach ($r in $radiosRef) { $r.IsChecked = $false }
+                    $clearBtnRef2.Visibility = [System.Windows.Visibility]::Collapsed
+                    $e.Handled = $true
+                }.GetNewClosure())
+            }
+        } elseif ($q.Kind -eq "multi") {
+            $multiHint = [System.Windows.Controls.TextBlock]::new()
+            $multiHint.Text = "Можно выбрать несколько вариантов"
+            $multiHint.Foreground = (Get-CachedBrush "#8B949E" paper)
+            $multiHint.FontSize = $smallFontSize
+            $multiHint.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+            [void]$qSp.Children.Add($multiHint)
+
+            foreach ($opt in $q.Options) {
+                $cb = [System.Windows.Controls.CheckBox]::new()
+                $cb.Tag = $opt
+                $cb.Margin = [System.Windows.Thickness]::new(2, 4, 0, 2)
+                $cb.VerticalContentAlignment = [System.Windows.VerticalAlignment]::Top
+                $cb.Foreground = (Get-CachedBrush "#D4D4D4" paper)
+                $cb.FontSize = $optFontSize
+                $cb.Cursor = [System.Windows.Input.Cursors]::Hand
+
+                $optTb = [System.Windows.Controls.TextBlock]::new()
+                $optTb.Text = $opt.Label
+                $optTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+                if ($opt.Label -match '\(Recommended\)') {
+                    $optTb.Foreground = (Get-CachedBrush "#7EE787" paper)
+                    $optTb.FontWeight = [System.Windows.FontWeights]::SemiBold
+                } else {
+                    $optTb.Foreground = (Get-CachedBrush "#D4D4D4" paper)
+                }
+                $cb.Content = $optTb
+                [void]$qSp.Children.Add($cb)
+                [void]$checkList.Add($cb)
+                [void]$inputsToLock.Add($cb)
+            }
+        } elseif ($q.Kind -eq "bool") {
+            $boolCheck = [System.Windows.Controls.CheckBox]::new()
+            $boolCheck.Content = "Да"
+            $boolCheck.Foreground = (Get-CachedBrush "#D4D4D4" paper)
+            $boolCheck.FontSize = $optFontSize
+            $boolCheck.Margin = [System.Windows.Thickness]::new(2, 4, 0, 2)
+            $boolCheck.Cursor = [System.Windows.Input.Cursors]::Hand
+            [void]$qSp.Children.Add($boolCheck)
+            [void]$inputsToLock.Add($boolCheck)
+        } else {
+            $textBoxMain = [System.Windows.Controls.TextBox]::new()
+            $textBoxMain.Background = (Get-CachedBrush "#161B22" paper)
+            $textBoxMain.Foreground = (Get-CachedBrush "#F0F6FC" paper)
+            $textBoxMain.BorderBrush = (Get-CachedBrush "#30363D" paper)
+            $textBoxMain.CaretBrush = (Get-CachedBrush "#58A6FF" paper)
+            $textBoxMain.FontSize = $optFontSize
+            $textBoxMain.Padding = [System.Windows.Thickness]::new(6, 4, 6, 4)
+            $textBoxMain.MinHeight = 28
+            $textBoxMain.AcceptsReturn = $false
+            $textBoxMain.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            $textBoxMain.Margin = [System.Windows.Thickness]::new(0, 4, 0, 2)
+            $textBoxMain.Add_PreviewKeyDown({
+                param($s, $e)
+                if ($e.Key -eq [System.Windows.Input.Key]::Enter -or $e.Key -eq [System.Windows.Input.Key]::Return) {
+                    $e.Handled = $true
+                }
+            })
+            [void]$qSp.Children.Add($textBoxMain)
+            [void]$inputsToLock.Add($textBoxMain)
+        }
+
+        if ($q.OtherKey) {
+            $otherLbl = [System.Windows.Controls.TextBlock]::new()
+            $otherLbl.Text = "Свой вариант (необязательно):"
+            $otherLbl.Foreground = (Get-CachedBrush "#8B949E" paper)
+            $otherLbl.FontSize = $smallFontSize
+            $otherLbl.Margin = [System.Windows.Thickness]::new(0, 6, 0, 2)
+            [void]$qSp.Children.Add($otherLbl)
+
+            $otherTextBox = [System.Windows.Controls.TextBox]::new()
+            $otherTextBox.Background = (Get-CachedBrush "#161B22" paper)
+            $otherTextBox.Foreground = (Get-CachedBrush "#F0F6FC" paper)
+            $otherTextBox.BorderBrush = (Get-CachedBrush "#30363D" paper)
+            $otherTextBox.CaretBrush = (Get-CachedBrush "#58A6FF" paper)
+            $otherTextBox.FontSize = $optFontSize
+            $otherTextBox.Padding = [System.Windows.Thickness]::new(6, 4, 6, 4)
+            $otherTextBox.MinHeight = 28
+            $otherTextBox.AcceptsReturn = $false
+            $otherTextBox.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            # Перехватываем Enter, чтобы кнопка Отправить по умолчанию (BtnSend.IsDefault) не перехватывала нажатие
+            $otherTextBox.Add_PreviewKeyDown({
+                param($s, $e)
+                if ($e.Key -eq [System.Windows.Input.Key]::Enter -or $e.Key -eq [System.Windows.Input.Key]::Return) {
+                    $e.Handled = $true
+                }
+            })
+            [void]$qSp.Children.Add($otherTextBox)
+            [void]$inputsToLock.Add($otherTextBox)
+        }
+
+        $qBox.Child = $qSp
+        [void]$rootSp.Children.Add($qBox)
+
+        [void]$questionCollectors.Add([pscustomobject]@{
+            Question     = $q
+            RadioButtons = $radioList
+            CheckBoxes   = $checkList
+            BoolCheck    = $boolCheck
+            MainTextBox  = $textBoxMain
+            OtherTextBox = $otherTextBox
+        })
+    }
+
+    $hintTb = [System.Windows.Controls.TextBlock]::new()
+    $hintTb.Foreground = (Get-CachedBrush "#E2C08D" paper)
+    $hintTb.FontSize = $smallFontSize
+    $hintTb.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+    $hintTb.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$rootSp.Children.Add($hintTb)
+
+    $summaryTb = [System.Windows.Controls.TextBlock]::new()
+    $summaryTb.Foreground = (Get-CachedBrush "#7EE787" paper)
+    $summaryTb.FontSize = $smallFontSize
+    $summaryTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $summaryTb.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
+    $summaryTb.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$rootSp.Children.Add($summaryTb)
+
+    # Панель кнопок действий
+    $btnPanel = [System.Windows.Controls.StackPanel]::new()
+    $btnPanel.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    $btnPanel.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
+
+    $btnSubmit = [System.Windows.Controls.Button]::new()
+    $btnSubmit.Content = "✔ Отправить ответы"
+    $btnSubmit.Background = (Get-CachedBrush "#238636" metal)
+    $btnSubmit.BorderBrush = (Get-CachedBrush "#2EA043" metal)
+    $btnSubmit.Foreground = (Get-CachedBrush "#FFFFFF" metal)
+    $btnSubmit.FontWeight = [System.Windows.FontWeights]::Bold
+    $btnSubmit.FontSize = $optFontSize
+    $btnSubmit.Padding = [System.Windows.Thickness]::new(14, 6, 14, 6)
+    $btnSubmit.Cursor = [System.Windows.Input.Cursors]::Hand
+
+    $btnSkip = [System.Windows.Controls.Button]::new()
+    $btnSkip.Content = "⏭ Пропустить"
+    $btnSkip.Background = (Get-CachedBrush "#2D333B" metal)
+    $btnSkip.BorderBrush = (Get-CachedBrush "#444C56" metal)
+    $btnSkip.Foreground = (Get-CachedBrush "#D4D4D4" metal)
+    $btnSkip.FontSize = $optFontSize
+    $btnSkip.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+    $btnSkip.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+    $btnSkip.Cursor = [System.Windows.Input.Cursors]::Hand
+
+    [void]$btnPanel.Children.Add($btnSubmit)
+    [void]$btnPanel.Children.Add($btnSkip)
+    [void]$rootSp.Children.Add($btnPanel)
+
+    $card.Child = $rootSp
+
+    $buc = [System.Windows.Documents.BlockUIContainer]::new($card)
+    [void]$doc.Blocks.Add($buc)
+
+    $cardState = [PSCustomObject]@{
+        Card            = $card
+        ContainerBlock  = $buc
+        StatusBadge     = $badgeBorder
+        StatusBadgeText = $badgeTxt
+        HintBlock       = $hintTb
+        SummaryBlock    = $summaryTb
+        Inputs          = $inputsToLock
+        ActionButtons   = @($btnSubmit, $btnSkip)
+        Collectors      = $questionCollectors
+        Questions       = $questions
+        SubmitButton    = $btnSubmit
+        SkipButton      = $btnSkip
+        Completed       = $false
+        Tab             = $t
+        Interaction     = $Interaction
+    }
+    if ($t -and $t.PSObject.Properties['ActivePollCard']) {
+        $t.ActivePollCard = $cardState
+    }
+
+    $btnSubmit.Add_Click({
+        if ($cardState.Completed) { return }
+        $selMap = @{}
+        $summaryParts = [System.Collections.Generic.List[string]]::new()
+
+        for ($ci = 0; $ci -lt $cardState.Collectors.Count; $ci++) {
+            $col = $cardState.Collectors[$ci]
+            $q = $col.Question
+            $chosenLabels = [System.Collections.Generic.List[string]]::new()
+
+            if ($q.Kind -eq "single") {
+                foreach ($rb in $col.RadioButtons) {
+                    if ($rb.IsChecked) {
+                        $selMap[$q.Key] = [string]$rb.Tag.Const
+                        [void]$chosenLabels.Add([string]$rb.Tag.Label)
+                        break
+                    }
+                }
+            } elseif ($q.Kind -eq "multi") {
+                $arr = [System.Collections.Generic.List[string]]::new()
+                foreach ($cb in $col.CheckBoxes) {
+                    if ($cb.IsChecked) {
+                        [void]$arr.Add([string]$cb.Tag.Const)
+                        [void]$chosenLabels.Add([string]$cb.Tag.Label)
+                    }
+                }
+                if ($arr.Count -gt 0) { $selMap[$q.Key] = [string[]]$arr.ToArray() }
+            } elseif ($q.Kind -eq "bool" -and $col.BoolCheck) {
+                $selMap[$q.Key] = [bool]$col.BoolCheck.IsChecked
+                [void]$chosenLabels.Add($(if ($col.BoolCheck.IsChecked) { "Да" } else { "Нет" }))
+            } elseif ($col.MainTextBox) {
+                $txtVal = $col.MainTextBox.Text.Trim()
+                if ($txtVal) {
+                    $selMap[$q.Key] = $txtVal
+                    [void]$chosenLabels.Add($txtVal)
+                }
+            }
+
+            if ($q.OtherKey -and $col.OtherTextBox) {
+                $otherVal = $col.OtherTextBox.Text.Trim()
+                if ($otherVal) {
+                    $selMap[$q.OtherKey] = $otherVal
+                    [void]$chosenLabels.Add($otherVal)
+                }
+            }
+
+            if ($chosenLabels.Count -gt 0) {
+                [void]$summaryParts.Add("$($ci + 1): $($chosenLabels -join ', ')")
+            }
+        }
+
+        $content = Build-AcpElicitationResponseContent -Questions $cardState.Questions -SelectionsByKey $selMap
+        if ($content.Count -eq 0 -and $cardState.Questions.Count -gt 0) {
+            $cardState.HintBlock.Text = "Выберите вариант, введите свой ответ или нажмите «Пропустить»."
+            $cardState.HintBlock.Visibility = [System.Windows.Visibility]::Visible
+            return
+        }
+
+        $summaryLine = if ($summaryParts.Count -gt 0) { "Отправлено: " + ($summaryParts -join " | ") } else { "Ответы отправлены." }
+        Lock-ChatInteractionCard -CardState $cardState -BadgeText "✔ Отправлено" -BadgeBgHex "#1B3B24" -BorderHex "#2EA043" -SummaryText $summaryLine
+        Complete-TabActiveInteraction -Tab $cardState.Tab -Interaction $cardState.Interaction -ResponseObj @{
+            action  = "accept"
+            content = $content
+        }
+    }.GetNewClosure())
+
+    $btnSkip.Add_Click({
+        if ($cardState.Completed) { return }
+        Lock-ChatInteractionCard -CardState $cardState -BadgeText "⏭ Пропущено" -BadgeBgHex "#2D333B" -BorderHex "#6E7681"
+        Complete-TabActiveInteraction -Tab $cardState.Tab -Interaction $cardState.Interaction -ResponseObj @{
+            action = "decline"
+        }
+    }.GetNewClosure())
+
+    if ((-not $t -or $t -eq $global:ActiveTab) -and $txtChatLog) {
+        Scroll-ChatLogToEnd
+    }
+    return $cardState
+}
+
+function New-PermissionRequestCard {
+    <#
+    .SYNOPSIS
+        Создаёт интерактивную карточку подтверждения инструмента (session/request_permission) при отключённом Автоподтверждении.
+    #>
+    param(
+        $Tab = $null,
+        $Interaction = $null,
+        $Params = $null
+    )
+    $t = if ($Tab) { $Tab } else { $global:ActiveTab }
+    $doc = Prepare-ChatDocumentForInteractionCard -Tab $t
+    if (-not $doc) { return $null }
+
+    $effParams = if ($Params) { $Params } elseif ($Interaction) { $Interaction.Params } else { $null }
+    $permTitle = if ($effParams -and $effParams.PSObject.Properties['title'] -and $effParams.title) {
+        [string]$effParams.title
+    } elseif ($effParams -and $effParams.PSObject.Properties['toolCall'] -and $effParams.toolCall -and $effParams.toolCall.title) {
+        [string]$effParams.toolCall.title
+    } else {
+        "Запрос разрешения на выполнение действия"
+    }
+
+    $card = [System.Windows.Controls.Border]::new()
+    $card.Background = (Get-CachedBrush "#242018" paper)
+    $card.BorderBrush = (Get-CachedBrush "#D29922" paper)
+    $card.BorderThickness = [System.Windows.Thickness]::new(1.5)
+    $card.CornerRadius = (New-ThemeCorner 6)
+    $card.Margin = [System.Windows.Thickness]::new(0, 6, 0, 10)
+    $card.Padding = [System.Windows.Thickness]::new(12, 10, 12, 10)
+    [System.Windows.Documents.Block]::SetLineHeight($card, [double]::NaN)
+    [System.Windows.Documents.Block]::SetLineStackingStrategy($card, [System.Windows.LineStackingStrategy]::MaxHeight)
+
+    $sp = [System.Windows.Controls.StackPanel]::new()
+
+    $hdrGrid = [System.Windows.Controls.Grid]::new()
+    $hc1 = [System.Windows.Controls.ColumnDefinition]::new(); $hc1.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+    $hc2 = [System.Windows.Controls.ColumnDefinition]::new(); $hc2.Width = [System.Windows.GridLength]::Auto
+    $hdrGrid.ColumnDefinitions.Add($hc1)
+    $hdrGrid.ColumnDefinitions.Add($hc2)
+    $hdrGrid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+
+    $hdrTitle = [System.Windows.Controls.TextBlock]::new()
+    $hdrTitle.Text = "🔐 Требуется разрешение"
+    $hdrTitle.Foreground = (Get-CachedBrush "#E2C08D" paper)
+    $hdrTitle.FontWeight = [System.Windows.FontWeights]::Bold
+    $hdrTitle.FontSize = [double]$global:CurrentFontSize
+    [System.Windows.Controls.Grid]::SetColumn($hdrTitle, 0)
+    [void]$hdrGrid.Children.Add($hdrTitle)
+
+    $badgeBorder = [System.Windows.Controls.Border]::new()
+    $badgeBorder.Background = (Get-CachedBrush "#3B311B" paper)
+    $badgeBorder.BorderBrush = (Get-CachedBrush "#D29922" paper)
+    $badgeBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $badgeBorder.CornerRadius = (New-ThemeCorner 3)
+    $badgeBorder.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
+    $badgeTxt = [System.Windows.Controls.TextBlock]::new()
+    $badgeTxt.Text = "⏳ Ожидает выбора"
+    $badgeTxt.Foreground = (Get-CachedBrush "#E2C08D" paper)
+    $badgeTxt.FontSize = [math]::Max(10.0, [double]$global:CurrentFontSize - 2.0)
+    $badgeBorder.Child = $badgeTxt
+    [System.Windows.Controls.Grid]::SetColumn($badgeBorder, 1)
+    [void]$hdrGrid.Children.Add($badgeBorder)
+    [void]$sp.Children.Add($hdrGrid)
+
+    $descTb = [System.Windows.Controls.TextBlock]::new()
+    $descTb.Text = $permTitle
+    $descTb.Foreground = (Get-CachedBrush "#E6EDF3" paper)
+    $descTb.FontSize = [math]::Max(11.0, [double]$global:CurrentFontSize - 0.5)
+    $descTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $descTb.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+    [void]$sp.Children.Add($descTb)
+
+    $btnPanel = [System.Windows.Controls.WrapPanel]::new()
+    $actionButtons = [System.Collections.Generic.List[object]]::new()
+
+    $cardState = [PSCustomObject]@{
+        Card            = $card
+        ContainerBlock  = $null
+        StatusBadge     = $badgeBorder
+        StatusBadgeText = $badgeTxt
+        HintBlock       = $null
+        SummaryBlock    = $null
+        Inputs          = @()
+        ActionButtons   = $actionButtons
+        Completed       = $false
+        Tab             = $t
+        Interaction     = $Interaction
+    }
+
+    $options = if ($effParams -and $effParams.PSObject.Properties['options'] -and $effParams.options) { @($effParams.options) } else { @() }
+    foreach ($opt in $options) {
+        $optId = [string]$opt.optionId
+        $optName = if ($opt.PSObject.Properties['name'] -and $opt.name) { [string]$opt.name } else { $optId }
+        $optKind = if ($opt.PSObject.Properties['kind']) { [string]$opt.kind } else { "" }
+
+        $b = [System.Windows.Controls.Button]::new()
+        $b.Content = $optName
+        $b.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+        $b.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+        $b.FontSize = [math]::Max(11.0, [double]$global:CurrentFontSize - 1.0)
+        $b.Cursor = [System.Windows.Input.Cursors]::Hand
+        if ($optKind -match 'reject|deny|cancel') {
+            $b.Background = (Get-CachedBrush "#3A2222" metal)
+            $b.BorderBrush = (Get-CachedBrush "#F85149" metal)
+            $b.Foreground = (Get-CachedBrush "#FFDCD7" metal)
+        } else {
+            $b.Background = (Get-CachedBrush "#238636" metal)
+            $b.BorderBrush = (Get-CachedBrush "#2EA043" metal)
+            $b.Foreground = (Get-CachedBrush "#FFFFFF" metal)
+        }
+        $b.Tag = [pscustomobject]@{ Id = $optId; Name = $optName; Kind = $optKind }
+        $b.Add_Click({
+            param($s, $e)
+            if ($cardState.Completed) { return }
+            $info = $s.Tag
+            $isReject = ($info.Kind -match 'reject|deny|cancel')
+            Lock-ChatInteractionCard -CardState $cardState -BadgeText "$(if ($isReject) { '✖' } else { '✔' }) $($info.Name)" -BadgeBgHex $(if ($isReject) { "#3A2828" } else { "#1B3B24" }) -BorderHex $(if ($isReject) { "#F85149" } else { "#2EA043" })
+            Complete-TabActiveInteraction -Tab $cardState.Tab -Interaction $cardState.Interaction -ResponseObj @{
+                outcome = @{
+                    outcome  = "selected"
+                    optionId = $info.Id
+                }
+            }
+        }.GetNewClosure())
+        [void]$btnPanel.Children.Add($b)
+        [void]$actionButtons.Add($b)
+    }
+
+    [void]$sp.Children.Add($btnPanel)
+    $card.Child = $sp
+    $buc = [System.Windows.Documents.BlockUIContainer]::new($card)
+    $cardState.ContainerBlock = $buc
+    [void]$doc.Blocks.Add($buc)
+    if ($t -and $t.PSObject.Properties['ActivePollCard']) {
+        $t.ActivePollCard = $cardState
+    }
+    if ((-not $t -or $t -eq $global:ActiveTab) -and $txtChatLog) {
+        Scroll-ChatLogToEnd
+    }
+    return $cardState
 }
 
 function Show-WelcomeMessage($Document = $null) {
@@ -6190,14 +7964,25 @@ function Read-TranscriptTailInfo {
     }
 }
 
+function Test-TranscriptStillRunningReminder {
+    <#
+    .SYNOPSIS
+        Проверяет, является ли SYSTEM_MESSAGE промежуточным уведомлением о ещё выполняющейся фоновой команде ("is still running after Xs").
+    #>
+    param([string]$Content)
+    if ([string]::IsNullOrWhiteSpace($Content)) { return $false }
+    return ($Content -match '(?i)content\s*=\s*(?:Background command|Command) is still running after\b')
+}
+
 function Test-TranscriptWakeupSystemMessage {
     <#
     .SYNOPSIS
         Определяет, является ли SYSTEM_MESSAGE реальным уведомлением/пробуждением (доставка результата задачи,
-        срабатывание таймера, системный Notice), а не служебным напоминанием вроде Reminder: work efficiently.
+        срабатывание таймера, ответ субагента), а не служебным напоминанием вроде Reminder или "still running".
     #>
     param([string]$Content)
     if ([string]::IsNullOrWhiteSpace($Content)) { return $false }
+    if (Test-TranscriptStillRunningReminder -Content $Content) { return $false }
     if ($Content -match '(?m)^\[Message\]\s+timestamp=' -or
         $Content -match '<SYSTEM_MESSAGE>\s*\[Message\]\s+timestamp=' -or
         $Content -match '(?m)(?:^|\s)sender=[^\s\]]+' -or
@@ -6249,11 +8034,14 @@ function Set-PendingTranscriptTaskActive {
         [string]$TargetId,
         [int]$LaunchIdx
     )
-    if ([string]::IsNullOrWhiteSpace($TargetId)) { return }
+    if ([string]::IsNullOrWhiteSpace($TargetId) -or $TargetId -eq 'system') { return }
     if ((Get-MatchingPendingTaskKeys -PendingTasks $PendingTasks -TargetId $TargetId).Count -gt 0) { return }
     $PendingTasks[$TargetId] = [pscustomobject]@{
         LaunchIdx      = $LaunchIdx
+        Kind           = 'Command'
         IsTimer        = $false
+        IsCron         = $false
+        IsSubagent     = $false
         TimerCondition = $null
     }
 }
@@ -6261,7 +8049,7 @@ function Set-PendingTranscriptTaskActive {
 function Get-TranscriptWatchdogState {
     <#
     .SYNOPSIS
-        Оценивает хвост транскрипта для Watchdog: завершён ли ход или в текущем ходе ещё есть незавершённые фоновые задачи.
+        Оценивает хвост транскрипта для Watchdog: завершён ли ход или в текущем ходе ещё есть незавершённые фоновые задачи, таймеры, кроны и субагенты.
     #>
     param(
         [string]$TailText,
@@ -6301,8 +8089,7 @@ function Get-TranscriptWatchdogState {
     if ($parsed.status -ne "DONE" -or [string]::IsNullOrWhiteSpace($parsed.content)) { return $emptyState }
     if ($parsed.tool_calls -and @($parsed.tool_calls).Count -gt 0) { return $emptyState }
 
-    # Ищем начало текущего хода (последний USER_INPUT) и отслеживаем фоновые задачи после него,
-    # чтобы Watchdog не убил agy из-за задержки вывода строки ожидания в stderr.
+    # Ищем начало текущего хода (последний USER_INPUT) и отслеживаем все асинхронные операции после него.
     $turnStartIdx = 0
     for ($i = $lines.Count - 1; $i -ge 0; $i--) {
         if ($lines[$i].Contains('"USER_INPUT"')) {
@@ -6323,9 +8110,10 @@ function Get-TranscriptWatchdogState {
     for ($i = $turnStartIdx; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
         $hasGenericBg = ($raw.Contains('"GENERIC"') -and ($raw.Contains('Tool is running as a background task') -or $raw.Contains('Status: ') -or $raw.Contains('Killed') -or $raw.Contains('Wait cancelled')))
+        $hasSubagent = $raw.Contains('"INVOKE_SUBAGENT"')
         $hasSysMsg = $raw.Contains('"SYSTEM_MESSAGE"')
-        $hasPlannerControl = ($raw.Contains('"PLANNER_RESPONSE"') -and ($raw.Contains('"schedule"') -or $raw.Contains('"manage_task"')))
-        if (-not $hasGenericBg -and -not $hasSysMsg -and -not $hasPlannerControl) { continue }
+        $hasPlannerControl = ($raw.Contains('"PLANNER_RESPONSE"') -and ($raw.Contains('"schedule"') -or $raw.Contains('"manage_task"') -or $raw.Contains('"manage_subagents"')))
+        if (-not $hasGenericBg -and -not $hasSubagent -and -not $hasSysMsg -and -not $hasPlannerControl) { continue }
 
         $stepObj = $null
         try { $stepObj = ConvertFrom-Json -InputObject $raw } catch { continue }
@@ -6336,15 +8124,25 @@ function Get-TranscriptWatchdogState {
             if ($stepContent -match 'Tool is running as a background task with task id:\s*([^\s"''<>]+)') {
                 $tid = $Matches[1].Trim()
                 $isTimerOrCron = ($stepContent -match '(?m)^Task Description:\s*(?:Timer|Cron):')
+                $isCronDesc = ($stepContent -match '(?m)^Task Description:\s*Cron:')
                 $timerCond = $null
+                $isCron = $isCronDesc
+                $isDaemon = $false
                 if ($isTimerOrCron -and $pendingScheduleMeta.Count -gt 0) {
                     $meta = $pendingScheduleMeta.Dequeue()
                     $timerCond = $meta.TimerCondition
+                    $isCron = ($isCronDesc -or $meta.IsCron)
+                    $isDaemon = [bool]$meta.IsDaemon
                 }
-                $pendingTasks[$tid] = [pscustomobject]@{
-                    LaunchIdx      = $i
-                    IsTimer        = $isTimerOrCron
-                    TimerCondition = $timerCond
+                if (-not $isDaemon) {
+                    $pendingTasks[$tid] = [pscustomobject]@{
+                        LaunchIdx      = $i
+                        Kind           = if ($isCron) { 'Cron' } elseif ($isTimerOrCron) { 'Timer' } else { 'Command' }
+                        IsTimer        = $isTimerOrCron
+                        IsCron         = $isCron
+                        IsSubagent     = $false
+                        TimerCondition = $timerCond
+                    }
                 }
             } elseif ($stepContent -match 'Wait cancelled' -and $pendingScheduleMeta.Count -gt 0) {
                 [void]$pendingScheduleMeta.Dequeue()
@@ -6356,7 +8154,30 @@ function Get-TranscriptWatchdogState {
                     Set-PendingTranscriptTaskActive -PendingTasks $pendingTasks -TargetId $doneTid -LaunchIdx $i
                 }
             }
+        } elseif ($stepObj.type -eq "INVOKE_SUBAGENT") {
+            foreach ($m in [regex]::Matches($stepContent, '"conversationId"\s*:\s*"([0-9a-fA-F-]+)"')) {
+                $subId = $m.Groups[1].Value.Trim()
+                if ($subId) {
+                    $pendingTasks[$subId] = [pscustomobject]@{
+                        LaunchIdx      = $i
+                        Kind           = 'Subagent'
+                        IsTimer        = $false
+                        IsCron         = $false
+                        IsSubagent     = $true
+                        TimerCondition = $null
+                    }
+                }
+            }
         } elseif ($stepObj.type -eq "SYSTEM_MESSAGE") {
+            # Промежуточный пинг "Background command is still running after Xs" НЕ завершает задачу;
+            # если шаг запуска не попал в хвост, восстанавливаем задачу в списке отслеживаемых.
+            if (Test-TranscriptStillRunningReminder -Content $stepContent) {
+                foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
+                    Set-PendingTranscriptTaskActive -PendingTasks $pendingTasks -TargetId $m.Groups[1].Value.Trim() -LaunchIdx $i
+                }
+                continue
+            }
+
             if (-not (Test-TranscriptWakeupSystemMessage -Content $stepContent)) {
                 # Напоминания вроде "Reminder: work efficiently..." не пробуждают задачи и не отменяют TimerCondition
                 continue
@@ -6367,46 +8188,40 @@ function Get-TranscriptWatchdogState {
                 $pendingScheduleMeta.Clear()
                 continue
             }
-            $isStillRunningNotice = ($stepContent -match '(?m)(?:^|content=)Background command is still running after\b')
+            $explicitFinishedIds = [System.Collections.Generic.List[string]]::new()
             $senderIds = [System.Collections.Generic.List[string]]::new()
-            $wakeupIds = [System.Collections.Generic.List[string]]::new()
-            foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
-                $sid = $m.Groups[1].Value.Trim()
-                [void]$senderIds.Add($sid)
-                [void]$wakeupIds.Add($sid)
-            }
-            $finishedIds = [System.Collections.Generic.List[string]]::new()
             foreach ($m in [regex]::Matches($stepContent, 'Task id "([^"]+)" (?:finished|was cancel(?:l)?ed) with result:')) {
-                $ftid = $m.Groups[1].Value.Trim()
-                [void]$finishedIds.Add($ftid)
-                [void]$wakeupIds.Add($ftid)
+                [void]$explicitFinishedIds.Add($m.Groups[1].Value.Trim())
             }
-            if ($isStillRunningNotice) {
-                # Промежуточное уведомление NotificationTimeoutSeconds ("still running after Xs") не завершает задачу:
-                # удерживаем её в pendingTasks, даже если запуск ушёл за пределы хвоста транскрипта.
-                foreach ($sid in $senderIds) {
-                    if ($sid -match '(?:^|/)task-\d+$') {
-                        Set-PendingTranscriptTaskActive -PendingTasks $pendingTasks -TargetId $sid -LaunchIdx $i
-                    }
-                }
-            } else {
-                foreach ($sid in $senderIds) {
-                    foreach ($k in (Get-MatchingPendingTaskKeys -PendingTasks $pendingTasks -TargetId $sid)) {
-                        if ($pendingTasks[$k].IsTimer) {
-                            [void]$finishedIds.Add($sid)
-                            break
-                        }
-                    }
-                }
+            foreach ($m in [regex]::Matches($stepContent, 'sender=([^\s\]]+)')) {
+                [void]$senderIds.Add($m.Groups[1].Value.Trim())
             }
-            foreach ($fid in $finishedIds) {
+
+            foreach ($fid in $explicitFinishedIds) {
                 Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $fid
             }
 
-            # Снимаем таймеры, чьё TimerCondition удовлетворено пришедшим сообщением
+            # Простое сообщение с sender=<id> снимает только одноразовый Timer или Subagent,
+            # но НЕ снимает фоновую команду Command (она закрывается лишь явным finished/was canceled/Status) и НЕ снимает повторяющийся Cron.
+            foreach ($sid in $senderIds) {
+                foreach ($k in @($pendingTasks.Keys)) {
+                    $info = $pendingTasks[$k]
+                    if ((($info.IsTimer -and -not $info.IsCron) -or $info.IsSubagent) -and (Test-TranscriptIdMatch -Left $k -Right $sid)) {
+                        [void]$pendingTasks.Remove($k)
+                    }
+                }
+            }
+
+            $condCheckIds = [System.Collections.Generic.List[string]]::new()
+            foreach ($fid in $explicitFinishedIds) { [void]$condCheckIds.Add($fid) }
+            foreach ($sid in $senderIds) {
+                if ($sid -ne 'system') { [void]$condCheckIds.Add($sid) }
+            }
+
+            # Снимаем таймеры, чьё TimerCondition удовлетворено пришедшим завершением/сообщением
             foreach ($k in @($pendingTasks.Keys)) {
                 $info = $pendingTasks[$k]
-                if (-not $info.IsTimer -or [string]::IsNullOrWhiteSpace($info.TimerCondition) -or $info.TimerCondition -eq "never") {
+                if (-not $info.IsTimer -or $info.IsCron -or [string]::IsNullOrWhiteSpace($info.TimerCondition) -or $info.TimerCondition -eq "never") {
                     continue
                 }
                 if ($info.TimerCondition -eq "any") {
@@ -6415,8 +8230,8 @@ function Get-TranscriptWatchdogState {
                     }
                     continue
                 }
-                foreach ($wid in $wakeupIds) {
-                    if (Test-TranscriptIdMatch -Left $wid -Right $info.TimerCondition) {
+                foreach ($fid in $condCheckIds) {
+                    if (Test-TranscriptIdMatch -Left $fid -Right $info.TimerCondition) {
                         [void]$pendingTasks.Remove($k)
                         break
                     }
@@ -6429,10 +8244,16 @@ function Get-TranscriptWatchdogState {
                     $condRaw = if ($tc.args.PSObject.Properties['TimerCondition']) { [string]$tc.args.TimerCondition } else { "" }
                     $cond = $condRaw.Trim().Trim('"').Trim()
                     $hasCron = ($tc.args.PSObject.Properties['CronExpression'] -and -not [string]::IsNullOrWhiteSpace(([string]$tc.args.CronExpression).Trim().Trim('"')))
+                    $isDaemon = $false
+                    if ($tc.args.PSObject.Properties['IsDaemon'] -and $null -ne $tc.args.IsDaemon) {
+                        $daemonStr = ([string]$tc.args.IsDaemon).Trim().Trim('"').ToLowerInvariant()
+                        $isDaemon = ($tc.args.IsDaemon -eq $true -or $daemonStr -eq 'true' -or $daemonStr -eq '1')
+                    }
                     $effCond = if ($hasCron -or [string]::IsNullOrWhiteSpace($cond)) { "never" } else { $cond }
                     $pendingScheduleMeta.Enqueue([pscustomobject]@{
                         TimerCondition = $effCond
                         IsCron         = $hasCron
+                        IsDaemon       = $isDaemon
                     })
                 } elseif ($tc.name -eq "manage_task" -and $tc.args) {
                     $act = ([string]$tc.args.Action).Trim().Trim('"').Trim()
@@ -6443,6 +8264,24 @@ function Get-TranscriptWatchdogState {
                         $killTid = ([string]$tc.args.TaskId).Trim().Trim('"').Trim()
                         Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $killTid
                     }
+                } elseif ($tc.name -eq "manage_subagents" -and $tc.args) {
+                    $act = ([string]$tc.args.Action).Trim().Trim('"').Trim()
+                    if ($act -eq 'kill_all') {
+                        foreach ($k in @($pendingTasks.Keys)) {
+                            if ($pendingTasks[$k].IsSubagent) { [void]$pendingTasks.Remove($k) }
+                        }
+                    } elseif ($act -eq 'kill' -and $tc.args.PSObject.Properties['ConversationIds']) {
+                        $rawCids = $tc.args.ConversationIds
+                        if ($rawCids -is [string]) {
+                            foreach ($cm in [regex]::Matches($rawCids, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')) {
+                                Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId $cm.Value
+                            }
+                        } else {
+                            foreach ($cid in @($rawCids)) {
+                                Remove-PendingTranscriptTask -PendingTasks $pendingTasks -TargetId ([string]$cid).Trim().Trim('"')
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -6451,9 +8290,7 @@ function Get-TranscriptWatchdogState {
     $activePendingIds = [System.Collections.Generic.List[string]]::new()
     foreach ($kv in $pendingTasks.GetEnumerator()) {
         $info = $kv.Value
-        # Если TimerCondition известен (напр. "never" из schedule без TimerCondition), таймер остаётся активным до своего пробуждения;
-        # если метаданные PLANNER_RESPONSE обрезаны или отсутствуют — опираемся на последний реальный wakeup SYSTEM_MESSAGE.
-        if (-not $info.IsTimer -or $info.TimerCondition -or $info.LaunchIdx -gt $lastWakeupSysMsgIdx) {
+        if (-not $info.IsTimer -or $info.IsCron -or $info.TimerCondition -or $info.LaunchIdx -gt $lastWakeupSysMsgIdx) {
             [void]$activePendingIds.Add($kv.Key)
         }
     }
@@ -9920,7 +11757,7 @@ function Set-ActiveQuote([string]$QuoteText) {
         Clear-ActiveQuote
         return
     }
-    $cleanText = ($QuoteText -replace '[\r\n]+', ' ').Trim()
+    $cleanText = (($QuoteText -replace '[\r\n\t]+', ' ') -replace ' {2,}', ' ').Trim()
     $preview = if ($cleanText.Length -gt 90) { $cleanText.Substring(0, 90) + "..." } else { $cleanText }
     if ($txtQuotePreview) {
         $txtQuotePreview.Text = "`"$preview`""
@@ -9990,6 +11827,9 @@ function New-TabSession {
         # Пока поле стоит, проверка конца хода по транскрипту процесс не убивает: agy сам разбудит модель.
         WaitingBackgroundTasks    = $false
         TranscriptPendingBgTasks  = $false
+        WaitingUserInput          = $false
+        IsAcpSession              = $false
+        PendingInteraction        = $null
         MinDoneStepTimeUtc        = [DateTime]::MinValue
     })
 
@@ -10010,6 +11850,7 @@ function New-TabSession {
         AttachedImages      = [System.Collections.Generic.List[psobject]]::new()
         QueuedUserMessages  = [System.Collections.Generic.List[psobject]]::new()
         ActiveToolGroup     = $null
+        ActivePollCard      = $null
         SyncState           = $tabSync
         StatusText          = if ($isLoaded) { "Готов к работе" } else { "Диалог сохранен (нажмите для загрузки)" }
         StatusColor         = if ($isLoaded) { "#4CAF50" } else { "#888888" }
@@ -10538,13 +12379,15 @@ function global:Close-Tab {
         } catch {}
     }
 
-    # Если на вкладке выполняется процесс, принудительно останавливаем его дерево
-    if ($Tab.SyncState.IsRunning -and $Tab.SyncState.ProcessId -gt 0) {
-        try {
-            $pidToKill = $Tab.SyncState.ProcessId
-            $Tab.SyncState.StopRequested = $true
-            Stop-ProcessTree -processId $pidToKill
-        } catch {}
+    # Если на вкладке выполняется процесс, принудительно останавливаем его дерево и снимаем активный опрос
+    if ($Tab.SyncState) {
+        $Tab.SyncState.StopRequested = $true
+        Cancel-TabActiveInteraction -Tab $Tab -Reason "⏹ Закрыто"
+        if ($Tab.SyncState.IsRunning -and $Tab.SyncState.ProcessId -gt 0) {
+            try {
+                Stop-ProcessTree -processId $Tab.SyncState.ProcessId
+            } catch {}
+        }
     }
     if ($Tab.QueuedUserMessages) {
         $Tab.QueuedUserMessages.Clear()
@@ -10818,12 +12661,11 @@ $uiTimer.Add_Tick({
                                         ([DateTime]::UtcNow - $tabItem.SyncState.LastStreamActivityUtc).TotalSeconds
                                     } else { 999 }
 
-                                    # Если на диске ход завершен, а поток CLI молчит >= 6 сек (зависшие дочерние дескрипторы).
-                                    # Когда agy ждёт фоновые задачи или таймеры (WaitingBackgroundTasks или открытая задача в транскрипте),
-                                    # процесс не трогаем: agy сам разбудит модель, а убийство дерева процессов убило бы и фоновую задачу.
-                                    # 10 секунд даётся на пост-ходовые HTTP-запросы agy (summary, мониторы) до появления строки в stderr.
+                                    # В режиме agy acp --stdio завершение хода определяется явно по JSON-RPC ответу session/prompt;
+                                    # агрессивное 10-секундное убийство процесса по транскрипту здесь отключаем (оставлено только для legacy non-ACP),
+                                    # иначе любая неучтённая фоновая задача/субагент/воркфлоу или длинный промежуточный шаг будут убиты вместе с дочерними процессами (Unity и т.п.).
                                     $doneStepAgeSec = ([DateTime]::UtcNow - $stepTimeUtc).TotalSeconds
-                                    if ($idleStreamSec -ge 6 -and $doneStepAgeSec -ge 10 -and -not $tabItem.SyncState.WaitingBackgroundTasks -and -not $wdState.HasPendingBgTasks) {
+                                    if (-not $tabItem.SyncState.IsAcpSession -and $idleStreamSec -ge 6 -and $doneStepAgeSec -ge 10 -and -not $tabItem.SyncState.WaitingBackgroundTasks -and -not $wdState.HasPendingBgTasks -and -not $tabItem.SyncState.WaitingUserInput) {
                                         $tabItem.SyncState.TurnResolvedByWatchdog = $true
                                         if ($tabItem.SyncState.ProcessId -gt 0) {
                                             Stop-ProcessTree -processId $tabItem.SyncState.ProcessId
@@ -10865,7 +12707,10 @@ $uiTimer.Add_Tick({
                 } else { 0 }
                 $diskActive = ($tabItem.SyncState.LastDiskActivityUtc -and $tabItem.SyncState.LastDiskActivityUtc -ne [DateTime]::MinValue -and (([DateTime]::UtcNow - $tabItem.SyncState.LastDiskActivityUtc).TotalSeconds -lt 8))
 
-                if ($tabItem.SyncState.WaitingBackgroundTasks -or $tabItem.SyncState.TranscriptPendingBgTasks) {
+                if ($tabItem.SyncState.WaitingUserInput) {
+                    $tabItem.StatusText = "❓ Ожидание вашего ответа на опрос... ($timeStr)"
+                    $tabItem.StatusColor = "#4FC1FF"
+                } elseif ($tabItem.SyncState.WaitingBackgroundTasks -or $tabItem.SyncState.TranscriptPendingBgTasks) {
                     $tabItem.StatusText = "⏳ Агент ждёт фоновую задачу или таймер и продолжит сам [Стоп для отмены] ($timeStr)"
                     $tabItem.StatusColor = "#4FC1FF"
                 } elseif ($idleSec -ge 60 -and -not $diskActive) {
@@ -10939,11 +12784,27 @@ $uiTimer.Add_Tick({
                 "tool_start" {
                     $t.SyncState.LastStreamActivityUtc = [DateTime]::UtcNow
                     Finalize-TabStreamingBuffer -Tab $t
-                    Add-ToolStartToGroup -toolName $item.Name -Tab $t
+                    $tcIdArg = if ($item.PSObject.Properties['ToolCallId']) { [string]$item.ToolCallId } else { "" }
+                    Add-ToolStartToGroup -toolName $item.Name -Tab $t -ToolCallId $tcIdArg
                 }
                 "tool_done" {
                     $t.SyncState.LastStreamActivityUtc = [DateTime]::UtcNow
-                    Add-ToolDoneToGroup -toolName $item.Name -duration $item.Duration -Tab $t
+                    $tcIdArg = if ($item.PSObject.Properties['ToolCallId']) { [string]$item.ToolCallId } else { "" }
+                    Add-ToolDoneToGroup -toolName $item.Name -duration $item.Duration -Tab $t -ToolCallId $tcIdArg
+                }
+                "elicitation" {
+                    $t.SyncState.WaitingUserInput = $true
+                    $t.SyncState.LastStreamActivityUtc = [DateTime]::UtcNow
+                    $t.ApiWarningText = $null
+                    $t.ApiWarningColor = $null
+                    [void](New-ElicitationPollCard -Tab $t -Interaction $item.Interaction)
+                }
+                "permission_request" {
+                    $t.SyncState.WaitingUserInput = $true
+                    $t.SyncState.LastStreamActivityUtc = [DateTime]::UtcNow
+                    $t.ApiWarningText = $null
+                    $t.ApiWarningColor = $null
+                    [void](New-PermissionRequestCard -Tab $t -Interaction $item.Interaction)
                 }
                 "conversation_id" {
                     $t.ConversationId = $item.Id
@@ -10975,6 +12836,7 @@ $uiTimer.Add_Tick({
                     }
                 }
                 "done" {
+                    Cancel-TabActiveInteraction -Tab $t -Reason "✔ Завершено"
                     Finalize-ActiveToolGroup -Tab $t
                     $elapsedTotal = if ($t.SyncState.Stopwatch) {
                         $t.SyncState.Stopwatch.Stop()
@@ -11050,6 +12912,7 @@ $uiTimer.Add_Tick({
                 }
                 "account_ineligible" {
                     # Google не пустил аккаунт: agy просит пройти проверку в браузере по ссылке и сам ничего не делает
+                    Cancel-TabActiveInteraction -Tab $t -Reason "⛔ Прервано"
                     Finalize-ActiveToolGroup -Tab $t
                     Finalize-TabStreamingBuffer -Tab $t
                     if ($t.SyncState.Stopwatch) { $t.SyncState.Stopwatch.Stop() }
@@ -11100,6 +12963,7 @@ $uiTimer.Add_Tick({
                         continue
                     }
 
+                    Cancel-TabActiveInteraction -Tab $t -Reason "✖ Ошибка"
                     Finalize-ActiveToolGroup -Tab $t
                     Finalize-TabStreamingBuffer -Tab $t
                     if ($t.SyncState.Stopwatch) {
@@ -11967,6 +13831,7 @@ $btnStop.Add_Click({
     if ($tab -and $tab.SyncState.IsRunning) {
         try {
             $tab.SyncState.StopRequested = $true
+            Cancel-TabActiveInteraction -Tab $tab -Reason "⏹ Остановлено"
             if ($tab.SyncState.Stopwatch) {
                 $tab.SyncState.Stopwatch.Stop()
             }
@@ -12058,10 +13923,13 @@ function Start-AgentExecutionJob {
     # Номер запуска: события и флаги от задачи прошлого запуска не должны задевать этот ход
     $Tab.SyncState.RunId = [int]$Tab.SyncState.RunId + 1
     $Tab.SyncState.IsRunning = $true
+    $Tab.SyncState.IsAcpSession = $true
     $Tab.SyncState.StopRequested = $false
     $Tab.SyncState.TurnResolvedByWatchdog = $false
     $Tab.SyncState.WaitingBackgroundTasks = $false
     $Tab.SyncState.TranscriptPendingBgTasks = $false
+    $Tab.SyncState.WaitingUserInput = $false
+    $Tab.SyncState.PendingInteraction = $null
     # TurnGotText: пришёл ли за этот ход текст ответа модели. Без текста событие done пишет в чат предупреждение
     $Tab.SyncState.TurnGotText = $false
     $Tab.SyncState.ProcessId = 0
@@ -12084,6 +13952,8 @@ function Start-AgentExecutionJob {
         ConversationId  = $ConversationId
         SyncState       = $Tab.SyncState
         RunId           = $Tab.SyncState.RunId
+        ParseAcpMsgFn   = ${function:Parse-AcpStreamMessage}.ToString()
+        SelectModeFn    = ${function:Select-AcpEffectiveMode}.ToString()
     })
 
     $rs = [runspacefactory]::CreateRunspace()
@@ -12095,49 +13965,48 @@ function Start-AgentExecutionJob {
     $ps.AddScript({
         $st = $jobData.SyncState
         $myRun = $jobData.RunId
+        $acpProc = $null
+        $stdinWriter = $null
+        $proc = $null
         try {
-            $escapedPrompt = $jobData.Prompt.Replace('\', '\\').Replace('"', '\"')
+            . ([scriptblock]::Create("function Parse-AcpStreamMessage { $($jobData.ParseAcpMsgFn) }"))
+            . ([scriptblock]::Create("function Select-AcpEffectiveMode { $($jobData.SelectModeFn) }"))
 
-            $argsList = "-p `"$escapedPrompt`" --output-format stream-json --model $($jobData.Model) --mode $($jobData.Mode)"
-            if ($jobData.Effort -and $jobData.Effort -ne "auto") {
-                $argsList += " --effort $($jobData.Effort)"
-            }
+            $argsList = "acp --stdio"
             if ($jobData.SkipPerms) {
                 $argsList += " --dangerously-skip-permissions"
             }
-            if ($jobData.ConversationId) {
-                $argsList += " --conversation $($jobData.ConversationId)"
-            }
-
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $jobData.AgyPath
-            $psi.Arguments = $argsList
-            $psi.WorkingDirectory = $jobData.Workspace
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
-            $psi.UseShellExecute = $false
-            $psi.CreateNoWindow = $true
 
             if ($st.StopRequested) { return }
-            $proc = New-Object System.Diagnostics.Process
-            $proc.StartInfo = $psi
-            $proc.Start() | Out-Null
+            $acpProc = [AcpPipeProcess]::Start($jobData.AgyPath, $argsList, $jobData.Workspace)
+            $proc = $acpProc.Process
+            $stdinWriter = $acpProc.StdinWriter
+            $reader = $acpProc.StdoutReader
 
             # stderr читаем по строке во время хода: строка "root agent idle; waiting ... for N background task(s)" значит,
             # что модель закончила шаг, а agy ждёт фоновые задачи или таймеры и потом сам продолжит ход.
-            # $pumpStderr забирает готовые строки в $errSb. Вызывается через точку, чтобы менять переменные этой задачи.
+            # Все изменяемые поля держим в одном hashtable $rpcState, чтобы & $sb и . $sb видели единое состояние.
             $waitingBgPattern = '(?i)waiting(?:\s+up\s+to\s+\S+)?\s+for\s+\d+\s+background\s+task'
-            $errSb = [System.Text.StringBuilder]::new()
-            $errReadTask = $proc.StandardError.ReadLineAsync()
+            $rpcState = @{
+                ErrSb             = [System.Text.StringBuilder]::new()
+                ErrReadTask       = $acpProc.StderrReader.ReadLineAsync()
+                OutReadTask       = $null
+                RpcSeq            = 0
+                SessionId         = $null
+                TurnFinished      = $false
+                ResultError       = $null
+                RunGotText        = $false
+                IneligibleLines   = $null
+                ActiveToolStarts  = @{}
+                ElicitToolCallIds = @{}
+            }
             $pumpStderr = {
-                while ($null -ne $errReadTask -and $errReadTask.IsCompleted) {
-                    $errLine = $errReadTask.Result
-                    if ($null -eq $errLine) { $errReadTask = $null; break }
-                    [void]$errSb.AppendLine($errLine)
+                while ($null -ne $rpcState.ErrReadTask -and $rpcState.ErrReadTask.IsCompleted) {
+                    $errLine = $rpcState.ErrReadTask.Result
+                    if ($null -eq $errLine) { $rpcState.ErrReadTask = $null; break }
+                    [void]$rpcState.ErrSb.AppendLine($errLine)
                     if ($errLine -match $waitingBgPattern) { $st.WaitingBackgroundTasks = $true }
-                    $errReadTask = $proc.StandardError.ReadLineAsync()
+                    $rpcState.ErrReadTask = $acpProc.StderrReader.ReadLineAsync()
                 }
             }
             $st.ProcessId = $proc.Id
@@ -12147,94 +14016,341 @@ function Start-AgentExecutionJob {
                 return
             }
 
-            $turnFinished = $false
-            # resultError: текст ошибки из события result, если agy закрыл ход со status ERROR
-            $resultError = $null
-            # runGotText: модель в этом ходе прислала текст ответа. agy ставит в result status ERROR
-            # и текст последней ошибки разговора, даже старой, хотя ход прошёл. Такой ход - не ошибка.
-            $runGotText = $false
-            # ineligibleLines: строки отказа Google по проверке аккаунта (Eligibility check), если agy напечатал его в stdout.
-            # Такие строки не идут в чат как ответ модели: их разбирает событие account_ineligible после выхода agy.
-            $ineligibleLines = $null
-            $reader = $proc.StandardOutput
-
-            while (-not $proc.HasExited -or -not $reader.EndOfStream) {
-                if ($st.StopRequested -or $st.RunId -ne $myRun) { break }
-                $readTask = $reader.ReadLineAsync()
-                while (-not $readTask.Wait(400)) {
-                    . $pumpStderr
-                    if ($st.StopRequested) { break }
-                    if ($proc.HasExited) {
-                        # Если процесс agy.exe завершился, даем короткий таймаут на считывание остатков буфера
-                        [void]$readTask.Wait(1200)
-                        break
-                    }
+            $sendRpcRequest = {
+                param([string]$method, $paramsObj)
+                $rpcState.RpcSeq++
+                $reqId = $rpcState.RpcSeq
+                $payload = [ordered]@{
+                    jsonrpc = "2.0"
+                    id      = $reqId
+                    method  = $method
+                    params  = $paramsObj
                 }
-                if ($st.StopRequested) { break }
-                if (-not $readTask.IsCompleted) { break }
-                $line = $readTask.Result
-                if ($null -eq $line) { break }
-                $st.LastStreamActivityUtc = [DateTime]::UtcNow
-                . $pumpStderr
-                if ($line) {
-                    try {
-                        $evt = $line | ConvertFrom-Json
-                        # Модель снова работает (таймер или фоновая задача её разбудили): ожидание кончилось.
-                        # Поднимаем MinDoneStepTimeUtc, чтобы старый пред-фоновый PLANNER_RESPONSE никогда не сработал в Watchdog.
-                        if ($evt.event -eq "step_update" -and $evt.step_update.state -eq "ACTIVE") {
+                $stdinWriter.WriteLine(($payload | ConvertTo-Json -Depth 12 -Compress))
+                return $reqId
+            }
+            $sendRpcReply = {
+                param($rpcId, $resultObj)
+                $payload = [ordered]@{
+                    jsonrpc = "2.0"
+                    id      = $rpcId
+                    result  = $resultObj
+                }
+                $stdinWriter.WriteLine(($payload | ConvertTo-Json -Depth 12 -Compress))
+            }
+            $sendRpcError = {
+                param($rpcId, [int]$code, [string]$message)
+                $payload = [ordered]@{
+                    jsonrpc = "2.0"
+                    id      = $rpcId
+                    error   = @{ code = $code; message = $message }
+                }
+                $stdinWriter.WriteLine(($payload | ConvertTo-Json -Depth 6 -Compress))
+            }
+            $sendRpcNotification = {
+                param([string]$method, $paramsObj)
+                $payload = [ordered]@{
+                    jsonrpc = "2.0"
+                    method  = $method
+                    params  = $paramsObj
+                }
+                $stdinWriter.WriteLine(($payload | ConvertTo-Json -Depth 8 -Compress))
+            }
+
+            $waitForRpcResponse = {
+                param([int]$targetId, [bool]$emitNonJsonAsToken = $false)
+                while (-not $proc.HasExited -or -not $reader.EndOfStream -or $null -ne $rpcState.OutReadTask) {
+                    if ($st.StopRequested -or $st.RunId -ne $myRun) { return $null }
+                    if ($null -eq $rpcState.OutReadTask) {
+                        $rpcState.OutReadTask = $reader.ReadLineAsync()
+                    }
+                    while (-not $rpcState.OutReadTask.Wait(250)) {
+                        . $pumpStderr
+                        if ($st.StopRequested -or $st.RunId -ne $myRun) { break }
+                        if ($proc.HasExited) {
+                            [void]$rpcState.OutReadTask.Wait(1200)
+                            break
+                        }
+                    }
+                    if ($st.StopRequested -or $st.RunId -ne $myRun) { return $null }
+                    if (-not $rpcState.OutReadTask.IsCompleted) { break }
+                    $line = $rpcState.OutReadTask.Result
+                    $rpcState.OutReadTask = $null
+                    if ($null -eq $line) { break }
+                    $st.LastStreamActivityUtc = [DateTime]::UtcNow
+                    . $pumpStderr
+                    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+
+                    $parsedMsg = Parse-AcpStreamMessage -Line $line
+                    switch ($parsedMsg.Type) {
+                        "non_json" {
+                            if ($null -eq $rpcState.IneligibleLines -and $line -match '(?i)eligibility check failed|not eligible for Antigravity') {
+                                $rpcState.IneligibleLines = [System.Collections.Generic.List[string]]::new()
+                            }
+                            if ($null -ne $rpcState.IneligibleLines) {
+                                $rpcState.IneligibleLines.Add($line)
+                            } elseif ($emitNonJsonAsToken) {
+                                $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "token"; Text = $line })
+                            }
+                        }
+                        "token" {
                             if ($st.WaitingBackgroundTasks -or $st.TranscriptPendingBgTasks) {
                                 $wakeFloor = [DateTime]::UtcNow.AddSeconds(-2)
-                                if ($wakeFloor -gt $st.MinDoneStepTimeUtc) {
-                                    $st.MinDoneStepTimeUtc = $wakeFloor
-                                }
+                                if ($wakeFloor -gt $st.MinDoneStepTimeUtc) { $st.MinDoneStepTimeUtc = $wakeFloor }
                             }
                             $st.WaitingBackgroundTasks = $false
                             $st.TranscriptPendingBgTasks = $false
+                            if ($parsedMsg.Text) {
+                                $rpcState.RunGotText = $true
+                                $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "token"; Text = $parsedMsg.Text })
+                            }
                         }
-                        switch ($evt.event) {
-                            "init" {
-                                if ($evt.conversation_id) {
-                                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "conversation_id"; Id = $evt.conversation_id })
+                        "tool_update" {
+                            if ($st.WaitingBackgroundTasks -or $st.TranscriptPendingBgTasks) {
+                                $wakeFloor = [DateTime]::UtcNow.AddSeconds(-2)
+                                if ($wakeFloor -gt $st.MinDoneStepTimeUtc) { $st.MinDoneStepTimeUtc = $wakeFloor }
+                            }
+                            $st.WaitingBackgroundTasks = $false
+                            $st.TranscriptPendingBgTasks = $false
+
+                            $tcId = if ($parsedMsg.ToolCallId) { $parsedMsg.ToolCallId } else { $parsedMsg.Name }
+                            $tcName = $parsedMsg.Name
+                            $tcStatus = $parsedMsg.Status
+                            if ($tcStatus -eq "in_progress" -or $tcStatus -eq "pending") {
+                                if (-not $rpcState.ActiveToolStarts.ContainsKey($tcId)) {
+                                    $rpcState.ActiveToolStarts[$tcId] = @{ Name = $tcName; StartUtc = [DateTime]::UtcNow }
+                                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "tool_start"; Name = $tcName; ToolCallId = $tcId })
+                                }
+                            } elseif ($tcStatus -eq "completed" -or $tcStatus -eq "failed") {
+                                if ($rpcState.ElicitToolCallIds.ContainsKey($tcId)) {
+                                    $rpcState.ActiveToolStarts.Remove($tcId)
+                                } else {
+                                    $dur = 0.0
+                                    $doneName = $tcName
+                                    if ($rpcState.ActiveToolStarts.ContainsKey($tcId)) {
+                                        $dur = [math]::Round(([DateTime]::UtcNow - $rpcState.ActiveToolStarts[$tcId].StartUtc).TotalSeconds, 2)
+                                        $doneName = $rpcState.ActiveToolStarts[$tcId].Name
+                                        $rpcState.ActiveToolStarts.Remove($tcId)
+                                    }
+                                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "tool_done"; Name = $doneName; Duration = $dur; ToolCallId = $tcId })
                                 }
                             }
-                            "step_update" {
-                                $su = $evt.step_update
-                                if ($su.step_type -eq "agent_response" -and $su.text_delta) {
-                                    $runGotText = $true
-                                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "token"; Text = $su.text_delta })
-                                }
-                                elseif ($su.step_type -eq "tool") {
-                                    if ($su.state -eq "ACTIVE") {
-                                        $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "tool_start"; Name = $su.tool_name })
-                                    } elseif ($su.state -eq "DONE") {
-                                        $dur = [math]::Round([double]$su.duration_seconds, 2)
-                                        $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "tool_done"; Name = $su.tool_name; Duration = $dur })
+                        }
+                        "server_request" {
+                            $reqMethod = $parsedMsg.Method
+                            $reqId = $parsedMsg.Id
+                            $reqParams = $parsedMsg.Params
+                            if ($reqMethod -eq "session/request_permission" -and $jobData.SkipPerms) {
+                                $autoOptId = $null
+                                if ($reqParams -and $reqParams.PSObject.Properties['options'] -and $reqParams.options) {
+                                    foreach ($o in @($reqParams.options)) {
+                                        if ($o.kind -match 'allow') { $autoOptId = [string]$o.optionId; break }
+                                    }
+                                    if (-not $autoOptId -and @($reqParams.options).Count -gt 0) {
+                                        $autoOptId = [string]@($reqParams.options)[0].optionId
                                     }
                                 }
-                            }
-                            "result" {
-                                $turnFinished = $true
-                                # При отказе API (например, лимит исчерпан) agy присылает result со status ERROR и текстом в error
-                                if ($evt.result.status -eq "ERROR") {
-                                    $resultError = [string]$evt.result.error
+                                if ($autoOptId) {
+                                    & $sendRpcReply $reqId @{ outcome = @{ outcome = "selected"; optionId = $autoOptId } }
+                                } else {
+                                    & $sendRpcReply $reqId @{ outcome = @{ outcome = "cancelled" } }
                                 }
-                                if ($evt.result -and $evt.result.conversation_id) {
-                                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "conversation_id"; Id = $evt.result.conversation_id })
+                            } elseif ($reqMethod -eq "elicitation/create" -or $reqMethod -eq "session/request_permission") {
+                                if ($reqMethod -eq "elicitation/create" -and $reqParams -and $reqParams.PSObject.Properties['toolCallId'] -and $reqParams.toolCallId) {
+                                    $rpcState.ElicitToolCallIds[[string]$reqParams.toolCallId] = $true
                                 }
+                                $waitHandle = [System.Threading.ManualResetEventSlim]::new($false)
+                                $interaction = [hashtable]::Synchronized(@{
+                                    RunId      = $myRun
+                                    RpcId      = $reqId
+                                    Method     = $reqMethod
+                                    Params     = $reqParams
+                                    WaitHandle = $waitHandle
+                                    Response   = $null
+                                    Cancelled  = $false
+                                })
+                                $st.WaitingUserInput = $true
+                                $st.PendingInteraction = $interaction
+                                $qType = if ($reqMethod -eq "elicitation/create") { "elicitation" } else { "permission_request" }
+                                $st.Queue.Enqueue([pscustomobject]@{
+                                    RunId       = $myRun
+                                    Type        = $qType
+                                    Interaction = $interaction
+                                })
+
+                                while (-not $waitHandle.Wait(100)) {
+                                    . $pumpStderr
+                                    $st.LastStreamActivityUtc = [DateTime]::UtcNow
+                                    if ($st.StopRequested -or $st.RunId -ne $myRun -or $proc.HasExited) { break }
+                                }
+
+                                $st.PendingInteraction = $null
+                                $st.WaitingUserInput = $false
+                                $st.LastStreamActivityUtc = [DateTime]::UtcNow
+                                $replyPayload = $interaction.Response
+                                $wasCancelled = [bool]$interaction.Cancelled
+                                try { $waitHandle.Dispose() } catch {}
+
+                                if ($st.StopRequested -or $st.RunId -ne $myRun -or $wasCancelled) {
+                                    if ($rpcState.SessionId -and -not $proc.HasExited) {
+                                        try { & $sendRpcNotification "session/cancel" @{ sessionId = $rpcState.SessionId } } catch {}
+                                    }
+                                    return $null
+                                }
+                                if ($null -ne $replyPayload) {
+                                    & $sendRpcReply $reqId $replyPayload
+                                } elseif ($reqMethod -eq "elicitation/create") {
+                                    & $sendRpcReply $reqId @{ action = "decline" }
+                                } else {
+                                    & $sendRpcReply $reqId @{ outcome = @{ outcome = "cancelled" } }
+                                }
+                            } else {
+                                & $sendRpcError $reqId -32601 "Method not supported by client: $reqMethod"
                             }
                         }
-                    } catch {
-                        if ($null -eq $ineligibleLines -and $line -match '(?i)eligibility check failed|not eligible for Antigravity') {
-                            $ineligibleLines = [System.Collections.Generic.List[string]]::new()
+                        "rpc_response" {
+                            if ($parsedMsg.Id -eq $targetId) {
+                                return $parsedMsg
+                            }
                         }
-                        if ($null -ne $ineligibleLines) {
-                            $ineligibleLines.Add($line)
-                        } else {
-                            $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "token"; Text = $line })
+                    }
+                }
+                return $null
+            }
+
+            $formatRpcError = {
+                param($errObj)
+                if (-not $errObj) { return "Неизвестная ошибка ACP" }
+                $msg = if ($errObj.PSObject.Properties['message'] -and $errObj.message) { [string]$errObj.message } else { ($errObj | ConvertTo-Json -Compress) }
+                if ($errObj.PSObject.Properties['data'] -and $null -ne $errObj.data) {
+                    $dStr = if ($errObj.data -is [string]) { $errObj.data } else { ($errObj.data | ConvertTo-Json -Compress) }
+                    if ($dStr -and -not $msg.Contains($dStr)) { $msg = "$msg ($dStr)" }
+                }
+                return $msg
+            }
+
+            # 1. Рукопожатие initialize с объявлением поддержки elicitation/create (интерактивных опросов)
+            $initId = & $sendRpcRequest "initialize" @{
+                protocolVersion    = 1
+                clientCapabilities = @{
+                    fs          = @{ readTextFile = $false; writeTextFile = $false }
+                    terminal    = $false
+                    elicitation = @{ form = @{} }
+                }
+                clientInfo = @{
+                    name    = "antigravity-launcher"
+                    title   = "Antigravity Agent Launcher"
+                    version = "1.0.0"
+                }
+            }
+            $initResp = & $waitForRpcResponse $initId $false
+            if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+            if (-not $initResp -or $initResp.Error) {
+                $rpcState.ResultError = if ($initResp -and $initResp.Error) { & $formatRpcError $initResp.Error } else { "Сервер agy acp закрыл поток при инициализации." }
+            }
+
+            # 2. Открытие новой сессии или возобновление существующей по ConversationId
+            $sessObj = $null
+            if (-not $rpcState.ResultError) {
+                if ($jobData.ConversationId) {
+                    $sessIdReq = & $sendRpcRequest "session/resume" @{
+                        sessionId  = $jobData.ConversationId
+                        cwd        = $jobData.Workspace
+                        mcpServers = @()
+                    }
+                } else {
+                    $sessIdReq = & $sendRpcRequest "session/new" @{
+                        cwd        = $jobData.Workspace
+                        mcpServers = @()
+                    }
+                }
+                $sessResp = & $waitForRpcResponse $sessIdReq $false
+                if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+                if (-not $sessResp -or $sessResp.Error -or -not $sessResp.Result -or -not $sessResp.Result.sessionId) {
+                    $rpcState.ResultError = if ($sessResp -and $sessResp.Error) { & $formatRpcError $sessResp.Error } else { "Не удалось открыть сессию ACP." }
+                } else {
+                    $sessObj = $sessResp.Result
+                    $rpcState.SessionId = [string]$sessObj.sessionId
+                    $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "conversation_id"; Id = $rpcState.SessionId })
+                }
+            }
+
+            # 3. Установка модели, уровня мышления (effort) и режима (mode)
+            if (-not $rpcState.ResultError -and $rpcState.SessionId) {
+                $sid = $rpcState.SessionId
+                if ($jobData.Model) {
+                    $mReqId = & $sendRpcRequest "session/set_model" @{
+                        sessionId = $sid
+                        modelId   = $jobData.Model
+                    }
+                    $mResp = & $waitForRpcResponse $mReqId $false
+                    if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+                    if ($mResp -and $mResp.Error) {
+                        $rpcState.ResultError = & $formatRpcError $mResp.Error
+                    }
+                }
+                if (-not $rpcState.ResultError -and $jobData.Effort -and $jobData.Effort -ne "auto") {
+                    $tlVal = $jobData.Effort.ToLowerInvariant()
+                    $tlAllowed = @()
+                    if ($sessObj -and $sessObj.PSObject.Properties['configOptions']) {
+                        $tlCfg = @($sessObj.configOptions | Where-Object { $_.id -eq "thought_level" }) | Select-Object -First 1
+                        if ($tlCfg -and $tlCfg.options) { $tlAllowed = @($tlCfg.options | ForEach-Object { [string]$_.value }) }
+                    }
+                    if ($tlAllowed -contains $tlVal) {
+                        $eReqId = & $sendRpcRequest "session/set_config_option" @{
+                            sessionId = $sid
+                            configId  = "thought_level"
+                            value     = $tlVal
+                        }
+                        [void](& $waitForRpcResponse $eReqId $false)
+                        if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+                    }
+                }
+                if (-not $rpcState.ResultError -and $jobData.Mode) {
+                    $availModes = if ($sessObj -and $sessObj.PSObject.Properties['modes'] -and $sessObj.modes) { $sessObj.modes.availableModes } else { $null }
+                    $effMode = Select-AcpEffectiveMode -RequestedMode $jobData.Mode -AvailableModes $availModes
+                    if ($effMode) {
+                        $mdReqId = & $sendRpcRequest "session/set_mode" @{
+                            sessionId = $sid
+                            modeId    = $effMode
+                        }
+                        $mdResp = & $waitForRpcResponse $mdReqId $false
+                        if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+                        if ($mdResp -and $mdResp.Error -and $effMode -eq "auto") {
+                            $fbReqId = & $sendRpcRequest "session/set_mode" @{
+                                sessionId = $sid
+                                modeId    = "default"
+                            }
+                            [void](& $waitForRpcResponse $fbReqId $false)
+                            if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
                         }
                     }
                 }
             }
+
+            # 4. Отправка пользовательского сообщения (session/prompt) и потоковый приём ответа / опросов
+            if (-not $rpcState.ResultError -and $rpcState.SessionId) {
+                $promptReqId = & $sendRpcRequest "session/prompt" @{
+                    sessionId = $rpcState.SessionId
+                    prompt    = @(
+                        @{
+                            type = "text"
+                            text = $jobData.Prompt
+                        }
+                    )
+                }
+                $promptResp = & $waitForRpcResponse $promptReqId $true
+                if ($st.StopRequested -or $st.RunId -ne $myRun) { return }
+                if ($promptResp) {
+                    $turnFinished = $true
+                    $rpcState.TurnFinished = $true
+                    if ($promptResp.Error) {
+                        $rpcState.ResultError = & $formatRpcError $promptResp.Error
+                    }
+                }
+            }
+
+            if ($acpProc) { $acpProc.CloseStdin() }
 
             $waitOk = $proc.WaitForExit(1500)
             if (-not $waitOk -or -not $proc.HasExited) {
@@ -12250,26 +14366,26 @@ function Start-AgentExecutionJob {
 
             # Добираем хвост stderr: после выхода agy чтение доходит до конца потока и отдаёт null
             $errDrainUntil = [DateTime]::UtcNow.AddSeconds(2)
-            while ($null -ne $errReadTask -and [DateTime]::UtcNow -lt $errDrainUntil) {
-                [void]$errReadTask.Wait(200)
+            while ($null -ne $rpcState.ErrReadTask -and [DateTime]::UtcNow -lt $errDrainUntil) {
+                [void]$rpcState.ErrReadTask.Wait(200)
                 . $pumpStderr
             }
-            $errOutput = $errSb.ToString().Trim()
+            $errOutput = $rpcState.ErrSb.ToString().Trim()
 
             # Google не пустил аккаунт (Eligibility check): agy печатает причину и ссылку на проверку и сразу выходит.
-            # Текст ищем и в stderr, и в stdout: в каком из них он приходит, проверить не удалось.
             $ineligibleText = $null
-            if ($null -ne $ineligibleLines) { $ineligibleText = ($ineligibleLines -join "`n").Trim() }
+            if ($null -ne $rpcState.IneligibleLines) { $ineligibleText = ($rpcState.IneligibleLines -join "`n").Trim() }
             elseif ($errOutput -match '(?i)eligibility check failed|not eligible for Antigravity') { $ineligibleText = $errOutput }
+            elseif ($rpcState.ResultError -and $rpcState.ResultError -match '(?i)eligibility check failed|not eligible for Antigravity') { $ineligibleText = $rpcState.ResultError }
 
             if ($st.StopRequested -or $st.TurnResolvedByWatchdog) {
                 # Остановлено пользователем или завершено Watchdog'ом — не генерируем ложных ошибок
             } elseif ($ineligibleText) {
                 $verifyUrl = if ($ineligibleText -match 'https://accounts\.google\.com/\S+') { $Matches[0] } else { $null }
                 $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "account_ineligible"; Message = $ineligibleText; Url = $verifyUrl })
-            } elseif ($resultError -and -not $runGotText) {
-                $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "error"; Message = $resultError })
-            } elseif ($turnFinished) {
+            } elseif ($rpcState.ResultError -and -not $rpcState.RunGotText) {
+                $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "error"; Message = $rpcState.ResultError })
+            } elseif ($rpcState.TurnFinished) {
                 $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "done" })
             } else {
                 # Фильтруем некритические предупреждения CLI (песочница Windows, gRPC и т.д.)
@@ -12294,8 +14410,19 @@ function Start-AgentExecutionJob {
         } catch {
             $st.Queue.Enqueue([pscustomobject]@{ RunId = $myRun; Type = "error"; Message = $_.ToString() })
         } finally {
+            try {
+                if ($proc -and -not $proc.HasExited -and $proc.Id -gt 0) {
+                    & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+                    if (-not $proc.HasExited) { $proc.Kill() }
+                }
+            } catch {}
+            try { if ($acpProc) { $acpProc.Dispose() } } catch {}
             # Флаг сбрасывает только задача текущего запуска, иначе старая задача погасит уже начатый следующий ход
-            if ($st.RunId -eq $myRun) { $st.IsRunning = $false }
+            if ($st.RunId -eq $myRun) {
+                $st.WaitingUserInput = $false
+                $st.PendingInteraction = $null
+                $st.IsRunning = $false
+            }
         }
     }) | Out-Null
 
@@ -12649,13 +14776,16 @@ if ($btnCancelQuoteReply) {
 $global:SelectionTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $global:SelectionTimer.Interval = [TimeSpan]::FromMilliseconds(500)
 $global:PendingSelectionText = ""
+$global:ActiveSelectionSource = $null
 
 $global:SelectionTimer.Add_Tick({
     $global:SelectionTimer.Stop()
     if ($global:PendingSelectionText -and $global:PendingSelectionText.Length -gt 0) {
-        if ($txtChatLog -and $txtChatLog.Selection -and $txtChatLog.Selection.Text.Trim().Length -gt 0) {
+        $srcCtrl = if ($global:ActiveSelectionSource) { $global:ActiveSelectionSource } else { $txtChatLog }
+        $curSel = Get-ControlSelectedTextSafe -Control $srcCtrl
+        if ($curSel -and $curSel.Trim().Length -gt 0) {
             if ($popSelectionMenu) {
-                $popSelectionMenu.PlacementTarget = $txtChatLog
+                $popSelectionMenu.PlacementTarget = if ($srcCtrl) { $srcCtrl } else { $txtChatLog }
                 $popSelectionMenu.Placement = [System.Windows.Controls.Primitives.PlacementMode]::MousePoint
                 $popSelectionMenu.VerticalOffset = -34
                 $popSelectionMenu.HorizontalOffset = 0
@@ -12668,24 +14798,44 @@ $global:SelectionTimer.Add_Tick({
 
 if ($txtChatLog) {
     $txtChatLog.Add_SelectionChanged({
-        if ($global:SelectionTimer) {
-            $global:SelectionTimer.Stop()
-        }
         $selText = if ($txtChatLog.Selection) { $txtChatLog.Selection.Text } else { "" }
-        if ($selText -and $selText.Trim().Length -gt 0) {
-            $global:PendingSelectionText = $selText.Trim()
-            $global:SelectionTimer.Start()
-        } else {
-            $global:PendingSelectionText = ""
-            if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
-                $popSelectionMenu.IsOpen = $false
-            }
-        }
+        Update-ChatSelectionPopupState -SourceControl $txtChatLog -SelectedText $selText
     })
 
     $txtChatLog.Add_PreviewMouseWheel({
         if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
             $popSelectionMenu.IsOpen = $false
+        }
+    })
+
+    $txtChatLog.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+    $txtChatLog.ContextMenu.PlacementTarget = $txtChatLog
+
+    $txtChatLog.Add_PreviewMouseRightButtonDown({
+        param($s, $e)
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Stop()
+        }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+    })
+
+    $txtChatLog.Add_ContextMenuOpening({
+        param($s, $e)
+        if ($global:SelectionTimer) {
+            $global:SelectionTimer.Stop()
+        }
+        if ($popSelectionMenu -and $popSelectionMenu.IsOpen) {
+            $popSelectionMenu.IsOpen = $false
+        }
+        $pt = $null
+        if ($e.CursorLeft -ge 0 -and $e.CursorTop -ge 0) {
+            try { $pt = [System.Windows.Input.Mouse]::GetPosition($txtChatLog) } catch {}
+        }
+        $hasItems = Update-TxtChatLogContextMenu -RichTextBox $txtChatLog -ContextMenu $txtChatLog.ContextMenu -OriginalSource $e.OriginalSource -Point $pt
+        if (-not $hasItems) {
+            $e.Handled = $true
         }
     })
 }
@@ -12817,11 +14967,14 @@ $window.Add_Closing({
     }
     if ($global:TabsList) {
         foreach ($t in @($global:TabsList)) {
-            if ($t.SyncState -and $t.SyncState.IsRunning -and $t.SyncState.ProcessId -gt 0) {
-                try {
-                    $t.SyncState.StopRequested = $true
-                    Stop-ProcessTree -processId $t.SyncState.ProcessId
-                } catch {}
+            if ($t.SyncState) {
+                $t.SyncState.StopRequested = $true
+                Cancel-TabActiveInteraction -Tab $t -Reason "⏹ Закрыто"
+                if ($t.SyncState.IsRunning -and $t.SyncState.ProcessId -gt 0) {
+                    try {
+                        Stop-ProcessTree -processId $t.SyncState.ProcessId
+                    } catch {}
+                }
             }
             if ($t.LoadingJob) {
                 try {

@@ -29,3 +29,7 @@ Desktop.ini
 
 # Ярлыки привязаны к путям конкретного компьютера: создаются скриптом Setup-Shortcuts.ps1
 *.lnk
+
+# Runtime-вложения и скриншоты чатов лаунчера (Ctrl+V, *_annotated.png, *_crop_*.png)
+.antigravity/attachments/
+attachments/

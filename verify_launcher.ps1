@@ -732,18 +732,20 @@ foreach ($b in $testDoc.Blocks) {
     if ($b -is [System.Windows.Documents.Paragraph]) {
         if ($b.FontSize -ge 18 -and $b.FontWeight -eq [System.Windows.FontWeights]::Bold) {
             $h1Found = $true
+        } elseif ($b.BorderThickness.Left -ge 2) {
+            $quoteFound = $true
+        }
+    } elseif ($b -is [System.Windows.Documents.Table]) {
+        if ($b.RowGroups.Count -ge 1 -and $b.RowGroups[0].Rows.Count -ge 3) {
+            $tableFound = $true
         }
     } elseif ($b -is [System.Windows.Documents.BlockUIContainer]) {
         if ($b.Child -is [System.Windows.Controls.Border]) {
             $border = $b.Child
-            if ($border.BorderThickness.Left -ge 2) {
-                $quoteFound = $true
-            } elseif ($border.Height -eq 1) {
+            if ($border.Height -eq 1) {
                 $hrFound = $true
             } elseif ($border.Child -is [System.Windows.Controls.DockPanel]) {
                 $codeBlockFound = $true
-            } elseif ($border.Child -is [System.Windows.Controls.Grid]) {
-                $tableFound = $true
             }
         }
     }
@@ -754,7 +756,7 @@ if (-not $h1Found) {
     exit 1
 }
 if (-not $quoteFound) {
-    Write-Error "Append-MarkdownFormatted не создал контейнер цитаты BlockUIContainer с левой полосой!"
+    Write-Error "Append-MarkdownFormatted не создал выделяемый Paragraph цитаты с левой полосой!"
     exit 1
 }
 if (-not $codeBlockFound) {
@@ -762,7 +764,7 @@ if (-not $codeBlockFound) {
     exit 1
 }
 if (-not $tableFound) {
-    Write-Error "Append-MarkdownFormatted не создал контейнер таблицы BlockUIContainer с Grid!"
+    Write-Error "Append-MarkdownFormatted не создал выделяемую таблицу FlowDocument Table!"
     exit 1
 }
 if (-not $hrFound) {
@@ -2441,7 +2443,7 @@ try {
             exit 1
         }
 
-        # 31.7. Регрессия округления минут (816.6 сек -> 13 мин 36.6 сек и 13м 36.6с, без банковского округления вверх до 14м)
+        # 31.8. Регрессия округления минут (816.6 сек -> 13 мин 36.6 сек и 13м 36.6с, без банковского округления вверх до 14м)
         $fmtPairs = @(
             @{ Sec = 816.6;  Long = "13 мин 36.6 сек"; Short = "13м 36.6с" },
             @{ Sec = 810.0;  Long = "13 мин 30 сек";   Short = "13м 30с" },
@@ -2688,6 +2690,647 @@ try {
     Save-LauncherConfig
 }
 Write-Host "[OK] Окно настроек шрифтов, независимые зоны uiFonts и сохранение конфигурации валидны." -ForegroundColor Green
+
+# 34. Проверка протокола ACP (Select-AcpEffectiveMode, Parse-AcpStreamMessage, Parse-AcpElicitationSchema, интерактивные опросы, разрешения и E2E с mock ACP сервером)
+Write-Host "Проверка двустороннего протокола ACP и интерактивных карточек опросов..." -ForegroundColor Cyan
+
+# 34.1. Select-AcpEffectiveMode
+$modesWin = @(
+    [pscustomobject]@{ id = "default" },
+    [pscustomobject]@{ id = "accept-edits" },
+    [pscustomobject]@{ id = "plan" }
+)
+$modesWithAuto = @(
+    [pscustomobject]@{ id = "auto" },
+    [pscustomobject]@{ id = "default" },
+    [pscustomobject]@{ id = "plan" }
+)
+if ((Select-AcpEffectiveMode -RequestedMode "auto" -AvailableModes $modesWin) -ne "default") {
+    Write-Error "Select-AcpEffectiveMode должен переводить 'auto' в 'default', когда sandbox/auto недоступен!"
+    exit 1
+}
+if ((Select-AcpEffectiveMode -RequestedMode "auto" -AvailableModes $modesWithAuto) -ne "auto") {
+    Write-Error "Select-AcpEffectiveMode должен сохранять 'auto', если он есть в availableModes!"
+    exit 1
+}
+if ((Select-AcpEffectiveMode -RequestedMode "plan" -AvailableModes $modesWin) -ne "plan") {
+    Write-Error "Select-AcpEffectiveMode должен возвращать 'plan'!"
+    exit 1
+}
+
+# 34.2. Parse-AcpStreamMessage
+$mTok = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Привет"}}}}'
+if ($mTok.Type -ne "token" -or $mTok.Text -ne "Привет") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал agent_message_chunk!"
+    exit 1
+}
+$mThought = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"secret"}}}}'
+if ($mThought.Type -ne "thought") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал agent_thought_chunk!"
+    exit 1
+}
+$mTool = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","name":"run_command","status":"completed"}}}'
+if ($mTool.Type -ne "tool_update" -or $mTool.ToolCallId -ne "tc1" -or $mTool.Name -ne "run_command" -or $mTool.Status -ne "completed") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал tool_call_update!"
+    exit 1
+}
+$mElicit = Parse-AcpStreamMessage '{"jsonrpc":"2.0","method":"elicitation/create","params":{"sessionId":"s1","toolCallId":"tc2","mode":"form","message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Q1?","oneOf":[{"const":"1","title":"A"},{"const":"2","title":"B"}]}}}},"id":"1"}'
+if ($mElicit.Type -ne "server_request" -or $mElicit.Method -ne "elicitation/create" -or $mElicit.Id -ne "1") {
+    Write-Error "Parse-AcpStreamMessage неверно разобрал elicitation/create (Id=$($mElicit.Id))!"
+    exit 1
+}
+
+# 34.3. Parse-AcpElicitationSchema + Build-AcpElicitationResponseContent (вкл. одиночный элемент multi-select в PS 5.1)
+$sampleElicitParams = ('{"message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Ветки Git?","oneOf":[{"const":"1","title":"(Recommended) Влить в master"},{"const":"2","title":"Не трогать"}]},"q1_other":{"type":"string","title":"Other","description":"Optional"},"q2":{"type":"array","title":"Тесты?","items":{"anyOf":[{"const":"1","title":"EditMode"},{"const":"2","title":"Push"}]}},"q2_other":{"type":"string","title":"Other","description":"Optional"}}}}' | ConvertFrom-Json)
+$parsedSchema = Parse-AcpElicitationSchema -Params $sampleElicitParams
+if ($parsedSchema.Questions.Count -ne 2 -or $parsedSchema.Questions[0].Kind -ne "single" -or $parsedSchema.Questions[1].Kind -ne "multi" -or $parsedSchema.Questions[0].OtherKey -ne "q1_other") {
+    Write-Error "Parse-AcpElicitationSchema некорректно разобрал вопросы/типы/OtherKey!"
+    exit 1
+}
+$builtSingleMulti = Build-AcpElicitationResponseContent -Questions $parsedSchema.Questions -SelectionsByKey @{
+    q1_other = "Свой комментарий"
+    q2       = @("1")
+}
+$builtJson = $builtSingleMulti | ConvertTo-Json -Depth 6 -Compress
+if ($builtJson -notmatch '"q2":\["1"\]' -or $builtJson -match '"q1":' -or $builtJson -notmatch '"q1_other":"Свой комментарий"') {
+    Write-Error "Build-AcpElicitationResponseContent нарушил сериализацию массивов или *_other в PS 5.1: $builtJson"
+    exit 1
+}
+
+# 34.4. Интерактивный UI-жизненный цикл New-ElicitationPollCard и New-PermissionRequestCard
+$pollTab = Add-NewTab -Title "PollUITest" -Select
+try {
+    Add-ToolStartToGroup -toolName "run_command" -Tab $pollTab -ToolCallId "call_a"
+    Add-ToolDoneToGroup -toolName "run_command" -duration 0.5 -Tab $pollTab -ToolCallId "call_a"
+    Add-ToolStartToGroup -toolName "ask_question" -Tab $pollTab -ToolCallId "call_q"
+
+    $wh1 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter1 = [hashtable]::Synchronized(@{
+        RunId = 1; RpcId = "1"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh1; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter1
+    $card1 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter1
+    if (-not $card1 -or $card1.Collectors.Count -ne 2) {
+        Write-Error "New-ElicitationPollCard не построил контролы для 2 вопросов!"
+        exit 1
+    }
+    if ($null -ne $pollTab.ActiveToolGroup) {
+        Write-Error "Prepare-ChatDocumentForInteractionCard должен был свернуть/завершить ActiveToolGroup перед опросом!"
+        exit 1
+    }
+    # Проверка Submit: выбираем 1-й radio, пишем q1_other и выбираем 2-й checkbox
+    $card1.Collectors[0].RadioButtons[0].IsChecked = $true
+    $card1.Collectors[0].OtherTextBox.Text = "Детали"
+    $card1.Collectors[1].CheckBoxes[1].IsChecked = $true
+    $card1.SubmitButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $wh1.IsSet -or -not $card1.Completed -or $pollTab.SyncState.WaitingUserInput) {
+        Write-Error "SubmitButton в New-ElicitationPollCard не разблокировал WaitHandle или не заблокировал карточку!"
+        exit 1
+    }
+    if ($inter1.Response.action -ne "accept" -or $inter1.Response.content.q1 -ne "1" -or $inter1.Response.content.q1_other -ne "Детали" -or @($inter1.Response.content.q2)[0] -ne "2") {
+        Write-Error "New-ElicitationPollCard собрал неверные ответы: $($inter1.Response | ConvertTo-Json -Depth 6 -Compress)"
+        exit 1
+    }
+    $wh1.Dispose()
+
+    # Проверка SkipButton
+    $wh2 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter2 = [hashtable]::Synchronized(@{
+        RunId = 2; RpcId = "2"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh2; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter2
+    $card2 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter2
+    $card2.SkipButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $wh2.IsSet -or $inter2.Response.action -ne "decline") {
+        Write-Error "SkipButton должен возвращать action='decline' и сигналить WaitHandle!"
+        exit 1
+    }
+    $wh2.Dispose()
+
+    # Проверка Cancel-TabActiveInteraction (имитация Стоп / закрытие вкладки, вкл. защиту от уже освобождённого WaitHandle)
+    $wh3 = [System.Threading.ManualResetEventSlim]::new($false)
+    $inter3 = [hashtable]::Synchronized(@{
+        RunId = 3; RpcId = "3"; Method = "elicitation/create"; Params = $sampleElicitParams
+        WaitHandle = $wh3; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $inter3
+    $card3 = New-ElicitationPollCard -Tab $pollTab -Interaction $inter3
+    Cancel-TabActiveInteraction -Tab $pollTab -Reason "⏹ Тест отмены"
+    if (-not $wh3.IsSet -or -not $inter3.Cancelled -or -not $card3.Completed -or $pollTab.SyncState.WaitingUserInput) {
+        Write-Error "Cancel-TabActiveInteraction некорректно завершил активный опрос!"
+        exit 1
+    }
+    $wh3.Dispose()
+    # Повторный вызов после Dispose не должен падать
+    Cancel-TabActiveInteraction -Tab $pollTab -Reason "⏹ Повтор"
+
+    # Проверка New-PermissionRequestCard
+    $whPerm = [System.Threading.ManualResetEventSlim]::new($false)
+    $permParams = ('{"title":"Run git status?","options":[{"optionId":"allow_once","name":"Разрешить","kind":"allow_once"},{"optionId":"reject_once","name":"Отклонить","kind":"reject_once"}]}' | ConvertFrom-Json)
+    $interPerm = [hashtable]::Synchronized(@{
+        RunId = 4; RpcId = "4"; Method = "session/request_permission"; Params = $permParams
+        WaitHandle = $whPerm; Response = $null; Cancelled = $false
+    })
+    $pollTab.SyncState.WaitingUserInput = $true
+    $pollTab.SyncState.PendingInteraction = $interPerm
+    $permCard = New-PermissionRequestCard -Tab $pollTab -Interaction $interPerm
+    $permCard.ActionButtons[0].RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if (-not $whPerm.IsSet -or $interPerm.Response.outcome.optionId -ne "allow_once") {
+        Write-Error "New-PermissionRequestCard не выбрал allow_once при клике!"
+        exit 1
+    }
+    $whPerm.Dispose()
+} finally {
+    Close-Tab -Tab $pollTab
+}
+
+# 34.5. Сквозной интеграционный тест Start-AgentExecutionJob против локального mock ACP stdio сервера (без сети/квот)
+$mockExePath = Join-Path $launcherDir "scratch\mock_acp_server.exe"
+if (Test-Path $mockExePath) { Remove-Item $mockExePath -Force -ErrorAction SilentlyContinue }
+$mockSrc = @"
+using System;
+using System.IO;
+using System.Text;
+
+class MockAcpServer {
+    static void Main(string[] args) {
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        string line;
+        while ((line = Console.ReadLine()) != null) {
+            if (line.Contains("\"method\":\"initialize\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/new\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"mock-acp-conv-001\",\"modes\":{\"currentModeId\":\"default\",\"availableModes\":[{\"id\":\"default\"},{\"id\":\"plan\"}]}}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/set_model\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/set_mode\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}");
+                Console.Out.Flush();
+            } else if (line.Contains("\"method\":\"session/prompt\"")) {
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"tc_1\",\"name\":\"ask_question\",\"status\":\"in_progress\"}}}");
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"elicit-99\",\"method\":\"elicitation/create\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"toolCallId\":\"tc_1\",\"mode\":\"form\",\"message\":\"Mock poll\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"q1\":{\"type\":\"string\",\"title\":\"Выбор?\",\"oneOf\":[{\"const\":\"1\",\"title\":\"Вариант А\"},{\"const\":\"2\",\"title\":\"Вариант Б\"}]}}}}}");
+                Console.Out.Flush();
+                string reply = Console.ReadLine();
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"tc_1\",\"name\":\"ask_question\",\"status\":\"completed\"}}}");
+                string okTxt = (reply != null && reply.Contains("\"q1\":\"2\"")) ? "Ответ принят: Вариант Б" : "Неожиданный ответ";
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"mock-acp-conv-001\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"" + okTxt + "\"}}}}");
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}");
+                Console.Out.Flush();
+            }
+        }
+    }
+}
+"@
+Add-Type -TypeDefinition $mockSrc -OutputAssembly $mockExePath -OutputType ConsoleApplication
+$origAgyPathForMock = $defaultAgyPath
+$mockTab = Add-NewTab -Title "MockAcpE2E" -Select
+try {
+    $defaultAgyPath = $mockExePath
+    Start-AgentExecutionJob -Tab $mockTab -Prompt "Тест опроса" -Workspace $launcherDir -Model "gemini-4-hydrogen-low" -Mode "auto" -Effort "auto" -SkipPerms $true
+    $swMock = [System.Diagnostics.Stopwatch]::StartNew()
+    $mockTokens = [System.Text.StringBuilder]::new()
+    $mockDone = $false
+    $mockElicited = $false
+    $mockErr = $null
+
+    while ($swMock.ElapsedMilliseconds -lt 15000 -and -not $mockDone -and -not $mockErr) {
+        $qItem = $null
+        while ($mockTab.SyncState.Queue.TryDequeue([ref]$qItem)) {
+            if ($qItem.RunId -ne $mockTab.SyncState.RunId) { continue }
+            switch ($qItem.Type) {
+                "conversation_id" { $mockTab.ConversationId = $qItem.Id }
+                "tool_start"      { Add-ToolStartToGroup -toolName $qItem.Name -Tab $mockTab -ToolCallId $qItem.ToolCallId }
+                "tool_done"       { Add-ToolDoneToGroup -toolName $qItem.Name -duration $qItem.Duration -Tab $mockTab -ToolCallId $qItem.ToolCallId }
+                "elicitation" {
+                    $mockCard = New-ElicitationPollCard -Tab $mockTab -Interaction $qItem.Interaction
+                    $mockCard.Collectors[0].RadioButtons[1].IsChecked = $true
+                    $mockCard.SubmitButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+                    $mockElicited = $true
+                }
+                "token" { [void]$mockTokens.Append($qItem.Text) }
+                "error" { $mockErr = $qItem.Message }
+                "done"  { $mockDone = $true }
+            }
+        }
+        Start-Sleep -Milliseconds 30
+    }
+
+    if (-not $mockElicited -or -not $mockDone -or $mockErr -or $mockTokens.ToString() -ne "Ответ принят: Вариант Б" -or $mockTab.ConversationId -ne "mock-acp-conv-001") {
+        Write-Error "Mock ACP E2E тест не прошёл! elicited=$mockElicited done=$mockDone err=$mockErr conv=$($mockTab.ConversationId) text='$($mockTokens.ToString())'"
+        exit 1
+    }
+} finally {
+    $defaultAgyPath = $origAgyPathForMock
+    Close-Tab -Tab $mockTab
+    if (Test-Path $mockExePath) { Remove-Item $mockExePath -Force -ErrorAction SilentlyContinue }
+}
+Write-Host "[OK] Протокол ACP, интерактивные опросы, карточки разрешений и mock E2E-поток валидны." -ForegroundColor Green
+
+# 35. Тесты контекстного меню ссылок ПКМ и inline-кнопки копирования
+Write-Host "Тестирование контекстного меню ссылок (ПКМ) и inline-кнопки копирования..." -ForegroundColor Yellow
+
+$linkTestUrl = "https://id.atlassian.com/manage-profile/security/api-tokens"
+$linkImgUrl = "https://example.com/preview.png?v=1"
+$linkTestMd = "Ссылка [Atlassian]($linkTestUrl) и файл [Program.cs](file:///C:/repo/Program.cs) и картинка ![pic]($linkImgUrl) и без-слэша [root](https://example.com)."
+$linkInlines = @(Parse-InlineMarkdownRuns -LineText $linkTestMd -FontSize 13.0)
+
+$parsedHls = @($linkInlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] })
+$parsedBadges = @($linkInlines | Where-Object {
+    $_ -is [System.Windows.Documents.InlineUIContainer] -and
+    $_.Child -is [System.Windows.Controls.Border] -and
+    $_.Child.Tag -and
+    $_.Child.Tag.PSObject.Properties['IsCopyBadge'] -and
+    $_.Child.Tag.IsCopyBadge
+})
+
+if ($parsedHls.Count -ne 4) {
+    Write-Error "Ожидалось 4 Hyperlink в markdown-разборе, получено $($parsedHls.Count)!"
+    exit 1
+}
+if ($parsedBadges.Count -ne 3) {
+    Write-Error "Ожидалось ровно 3 inline-кнопки копирования (только для https?:// ссылок, не для file://), получено $($parsedBadges.Count)!"
+    exit 1
+}
+
+$rootHl = $parsedHls | Where-Object { $_.ToolTip -eq "https://example.com" } | Select-Object -First 1
+if (-not $rootHl -or (Get-ChatHyperlinkInfo $rootHl).Target -ne "https://example.com") {
+    Write-Error "Get-ChatHyperlinkInfo должен сохранять точный оригинальный URL без добавления лишнего слэша!"
+    exit 1
+}
+
+# Тест клика по inline-кнопке копирования и масштабирования шрифта
+$firstBadgeBorder = $parsedBadges[0].Child
+[System.Windows.Clipboard]::Clear()
+$badgeClickOk = Invoke-ChatCopyBadgeClick -BadgeBorder $firstBadgeBorder
+$clipAfterBadge = [System.Windows.Clipboard]::GetText()
+$badgeOrigFont = [double]$firstBadgeBorder.Tag.TextBlock.FontSize
+if (-not $badgeClickOk -or $clipAfterBadge -ne $linkTestUrl -or -not $firstBadgeBorder.Tag.Copied -or $firstBadgeBorder.Tag.TextBlock.Text -ne "✔") {
+    Write-Error "Клик по inline-кнопке копирования не скопировал URL или не обновил индикатор ✔! ok=$badgeClickOk clip='$clipAfterBadge'"
+    exit 1
+}
+if ($firstBadgeBorder.Tag.Timer) {
+    $firstBadgeBorder.Tag.Timer.Stop()
+    $firstBadgeBorder.Tag.Timer = $null
+}
+Shift-InlineFontSizeRecursive -Inlines $linkInlines -Delta 4.0
+if ([double]$firstBadgeBorder.Tag.TextBlock.FontSize -le $badgeOrigFont) {
+    Write-Error "Shift-InlineFontSizeRecursive не масштабировал размер шрифта inline-кнопки копирования!"
+    exit 1
+}
+
+# Проверка инициализации ContextMenu на $txtChatLog и реального layout/hit-test в RichTextBox
+if (-not ($txtChatLog.ContextMenu -is [System.Windows.Controls.ContextMenu])) {
+    Write-Error "У TxtChatLog должен быть инициализирован ContextMenu!"
+    exit 1
+}
+
+$testRtb = [System.Windows.Controls.RichTextBox]::new()
+$testRtb.Width = 700
+$testRtb.Height = 200
+$testRtb.IsReadOnly = $true
+$testRtb.IsDocumentEnabled = $true
+$testRtb.FontSize = 13.0
+$testRtb.Document = [System.Windows.Documents.FlowDocument]::new()
+$testRtb.Document.PagePadding = [System.Windows.Thickness]::new(0)
+$testPara = [System.Windows.Documents.Paragraph]::new()
+$testPara.Inlines.Add([System.Windows.Documents.Run]::new("Обычный текст до ссылки "))
+$rtbInlines = @(Parse-InlineMarkdownRuns -LineText "Откройте [Atlassian]($linkTestUrl) или [ini](file:///C:/Windows/win.ini)" -FontSize 13.0)
+foreach ($ri in $rtbInlines) { $testPara.Inlines.Add($ri) }
+$imgHlTest = New-ChatImageHyperlink -LinkText "shot.png" -ImagePath "C:\temp\shot.png" -DisplayTitle "Снимок"
+$testPara.Inlines.Add([System.Windows.Documents.Run]::new(" "))
+$testPara.Inlines.Add($imgHlTest)
+$testRtb.Document.Blocks.Add($testPara)
+
+$testRtb.Measure([System.Windows.Size]::new(700, 200))
+$testRtb.Arrange([System.Windows.Rect]::new(0, 0, 700, 200))
+$testRtb.UpdateLayout()
+
+$rtbHls = @($rtbInlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] })
+$webHl = $rtbHls[0]
+$fileHl = $rtbHls[1]
+$webRun = $webHl.Inlines | Select-Object -First 1
+$fileRun = $fileHl.Inlines | Select-Object -First 1
+$rtbBadge = ($rtbInlines | Where-Object { $_ -is [System.Windows.Documents.InlineUIContainer] } | Select-Object -First 1).Child
+
+# Hit-test по координатам текста внутри Hyperlink
+$charRect = $webRun.ContentStart.GetCharacterRect([System.Windows.Documents.LogicalDirection]::Forward)
+$hitPt = [System.Windows.Point]::new($charRect.Left + 2.0, ($charRect.Top + $charRect.Bottom) / 2.0)
+$hitElemByPt = Get-ChatLinkTargetAtPoint -RichTextBox $testRtb -Point $hitPt
+if (-not $hitElemByPt -or -not [object]::ReferenceEquals($hitElemByPt, $webHl)) {
+    Write-Error "Get-ChatLinkTargetAtPoint не определил Hyperlink по координатам GetPositionFromPoint!"
+    exit 1
+}
+
+# Динамическое меню ПКМ на веб-ссылке + имитация клика "Копировать ссылку"
+$ctxMenuTest = [System.Windows.Controls.ContextMenu]::new()
+$openedWeb = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $webRun -Point $hitPt
+$webHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedWeb -or ($webHeaders -notcontains "📋 Копировать ссылку") -or ($webHeaders -notcontains "🌐 Открыть в браузере") -or ($webHeaders -notcontains "☑ Выделить всё")) {
+    Write-Error "Меню ПКМ для веб-ссылки собрано неверно: $($webHeaders -join ' | ')"
+    exit 1
+}
+$miCopyWeb = $ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -eq "📋 Копировать ссылку" } | Select-Object -First 1
+[System.Windows.Clipboard]::Clear()
+$miCopyWeb.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent))
+if ([System.Windows.Clipboard]::GetText() -ne $linkTestUrl) {
+    Write-Error "Клик по '📋 Копировать ссылку' в меню ПКМ не скопировал URL! Буфер='$([System.Windows.Clipboard]::GetText())'"
+    exit 1
+}
+
+# Меню ПКМ на inline-бейдже копирования
+$openedBadgeMenu = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $rtbBadge.Child
+$badgeMenuHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedBadgeMenu -or ($badgeMenuHeaders -notcontains "📋 Копировать ссылку")) {
+    Write-Error "Меню ПКМ на inline-бейдже должно предлагать копирование ссылки: $($badgeMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Меню ПКМ на file:// ссылке и ссылке просмотрщика изображений
+$openedFile = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $fileRun
+$fileHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedFile -or ($fileHeaders -notcontains "📋 Копировать путь") -or ($fileHeaders -notcontains "📂 Открыть файл") -or ($fileHeaders -notcontains "📁 Показать в папке (Проводник)")) {
+    Write-Error "Меню ПКМ для file:// ссылки собрано неверно: $($fileHeaders -join ' | ')"
+    exit 1
+}
+
+$imgRunTest = $imgHlTest.Inlines | Select-Object -First 1
+$openedImg = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $imgRunTest
+$imgHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedImg -or ($imgHeaders -notcontains "🖼️ Открыть просмотрщик изображений")) {
+    Write-Error "Меню ПКМ для ссылки на картинку должно предлагать просмотрщик: $($imgHeaders -join ' | ')"
+    exit 1
+}
+
+# Меню ПКМ при выделении обычного текста + защита вложенного ContextMenu
+$plainRun = $testPara.Inlines | Select-Object -First 1
+$testRtb.Selection.Select($plainRun.ContentStart, $plainRun.ContentEnd)
+$openedSel = Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $plainRun
+$selHeaders = @($ctxMenuTest.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $openedSel -or ($selHeaders -notcontains "📋 Копировать") -or ($selHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ для выделенного текста собрано неверно: $($selHeaders -join ' | ')"
+    exit 1
+}
+
+$innerOwnedBorder = [System.Windows.Controls.Border]::new()
+$innerOwnedBorder.ContextMenu = [System.Windows.Controls.ContextMenu]::new()
+$innerOwnedChild = [System.Windows.Controls.TextBlock]::new()
+$innerOwnedBorder.Child = $innerOwnedChild
+if (Update-TxtChatLogContextMenu -RichTextBox $testRtb -ContextMenu $ctxMenuTest -OriginalSource $innerOwnedChild) {
+    Write-Error "Update-TxtChatLogContextMenu не должен перехватывать элементы с собственным ContextMenu!"
+    exit 1
+}
+[System.Windows.Clipboard]::Clear()
+Write-Host "[OK] Контекстное меню ссылок ПКМ и inline-кнопка копирования валидны." -ForegroundColor Green
+
+# 36. Регрессия Watchdog: "Background command is still running after Ns", INVOKE_SUBAGENT, Cron vs IsDaemon, self-healing хвоста и защита ACP
+Write-Host "Тестирование защиты фоновых задач от ложного срабатывания Watchdog ( кейс task-478 / 180s / Subagent / Cron / ACP )..." -ForegroundColor Yellow
+
+$stillRunningMsg = "[Message] timestamp=2026-12-11T09:18:04Z sender=da6cda85-b5de-40b9-a824-5328e8f05df3/task-478 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 180s: unity.exe test"
+if (-not (Test-TranscriptStillRunningReminder -Content $stillRunningMsg)) {
+    Write-Error "Test-TranscriptStillRunningReminder должен распознавать 'Background command is still running after 180s:'!"
+    exit 1
+}
+if (Test-TranscriptWakeupSystemMessage -Content $stillRunningMsg) {
+    Write-Error "Test-TranscriptWakeupSystemMessage НЕ должен считать 'still running after 180s' пробуждением завершения!"
+    exit 1
+}
+
+# Реальное воспроизведение сбоя da6cda85: task-478 + пинг 180s + промежуточный PLANNER_RESPONSE
+$wdStillRunningTail = @"
+{"step_index":477,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T08:57:45Z","content":"Запусти тесты"}
+{"step_index":478,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:14:53Z","content":"Tool is running as a background task with task id: da6cda85-b5de-40b9-a824-5328e8f05df3/task-478\nTask Description: unity.exe test"}
+{"step_index":479,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:15:04Z","content":"Запустил EditMode-тесты."}
+{"step_index":480,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:18:04Z","content":"<SYSTEM_MESSAGE>\n$stillRunningMsg\n</SYSTEM_MESSAGE>"}
+{"step_index":484,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:18:10Z","content":"Unity заканчивает запуск EditMode-тестов (task-478); ожидаю завершения задачи."}
+"@
+$wdStillState = Get-TranscriptWatchdogState -TailText $wdStillRunningTail -TruncatedStart $false
+if ($null -ne $wdStillState.DoneStep -or -not $wdStillState.HasPendingBgTasks -or ($wdStillState.PendingTaskIds -notcontains "da6cda85-b5de-40b9-a824-5328e8f05df3/task-478")) {
+    Write-Error "Watchdog удалил task-478 после пинга 'Background command is still running after 180s'!"
+    exit 1
+}
+
+$wdStillCompletedTail = @"
+$wdStillRunningTail
+{"step_index":485,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:20:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:20:00Z sender=da6cda85-b5de-40b9-a824-5328e8f05df3/task-478 priority=MESSAGE_PRIORITY_HIGH content=Task id \"da6cda85-b5de-40b9-a824-5328e8f05df3/task-478\" finished with result:\nOK\n</SYSTEM_MESSAGE>"}
+{"step_index":486,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:20:05Z","content":"Тесты пройдены."}
+"@
+$wdStillDoneState = Get-TranscriptWatchdogState -TailText $wdStillCompletedTail -TruncatedStart $false
+if ($null -eq $wdStillDoneState.DoneStep -or $wdStillDoneState.DoneStep.step_index -ne 486 -or $wdStillDoneState.HasPendingBgTasks) {
+    Write-Error "Watchdog не разрешил завершение хода после реального завершения task-478!"
+    exit 1
+}
+
+# Таймер с TimerCondition=task-601 не должен сниматься от промежуточного пинга "still running"
+$wdCondStillTail = @"
+{"step_index":600,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Дождись"}
+{"step_index":601,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:01Z","content":"Tool is running as a background task with task id: sess-still/task-601\nTask Description: unity test"}
+{"step_index":602,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:02Z","content":"Ставлю таймер.","tool_calls":[{"name":"schedule","args":{"DurationSeconds":300,"TimerCondition":"\"task-601\"","Prompt":"Check"}}]}
+{"step_index":603,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:03Z","content":"Tool is running as a background task with task id: sess-still/task-603\nTask Description: Timer: 300s, Prompt: Check"}
+{"step_index":604,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:03:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:03:00Z sender=sess-still/task-601 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 180s: unity\n</SYSTEM_MESSAGE>"}
+{"step_index":605,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:03:05Z","content":"Всё ещё жду."}
+"@
+$wdCondStillState = Get-TranscriptWatchdogState -TailText $wdCondStillTail -TruncatedStart $false
+if ($null -ne $wdCondStillState.DoneStep -or -not $wdCondStillState.HasPendingBgTasks -or ($wdCondStillState.PendingTaskIds.Count -lt 2)) {
+    Write-Error "Пинг 'still running' не должен снимать ни task-601, ни зависимый TimerCondition task-603!"
+    exit 1
+}
+
+# Самовосстановление задачи в Watchdog при обрезанном хвосте, начинающемся со still-running уведомления
+$wdTruncStillTail = @"
+{"step_index":480,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:18:04Z","content":"<SYSTEM_MESSAGE>\n$stillRunningMsg\n</SYSTEM_MESSAGE>"}
+{"step_index":484,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:18:10Z","content":"Ожидаю Unity."}
+"@
+$wdTruncStillState = Get-TranscriptWatchdogState -TailText $wdTruncStillTail -TruncatedStart $false
+if ($null -ne $wdTruncStillState.DoneStep -or -not $wdTruncStillState.HasPendingBgTasks -or ($wdTruncStillState.PendingTaskIds -notcontains "da6cda85-b5de-40b9-a824-5328e8f05df3/task-478")) {
+    Write-Error "Watchdog должен восстанавливать выполняющуюся задачу по 'still running', даже если шаг запуска остался за пределами хвоста!"
+    exit 1
+}
+
+# Параллельные INVOKE_SUBAGENT: 2 субагента, один отвечает, второй ещё работает
+$subUuid1 = "11111111-1111-1111-1111-111111111111"
+$subUuid2 = "22222222-2222-2222-2222-222222222222"
+$wdSubTail = @"
+{"step_index":10,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Проанализируй"}
+{"step_index":11,"source":"MODEL","type":"INVOKE_SUBAGENT","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Created:\n{\"conversationId\":\"$subUuid1\"}\n{\"conversationId\":\"$subUuid2\"}"}
+{"step_index":12,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:00:20Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:00:20Z sender=$subUuid1 priority=MESSAGE_PRIORITY_HIGH content=Done 1\n</SYSTEM_MESSAGE>"}
+{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:21Z","content":"Первый субагент вернулся, жду второго."}
+"@
+$wdSubState1 = Get-TranscriptWatchdogState -TailText $wdSubTail -TruncatedStart $false
+if ($null -ne $wdSubState1.DoneStep -or -not $wdSubState1.HasPendingBgTasks -or ($wdSubState1.PendingTaskIds -notcontains $subUuid2) -or ($wdSubState1.PendingTaskIds -contains $subUuid1)) {
+    Write-Error "Watchdog должен удерживать второй субагент ($subUuid2), пока тот не ответит!"
+    exit 1
+}
+$wdSubDoneTail = @"
+$wdSubTail
+{"step_index":14,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:00:40Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:00:40Z sender=$subUuid2 priority=MESSAGE_PRIORITY_HIGH content=Done 2\n</SYSTEM_MESSAGE>"}
+{"step_index":15,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:42Z","content":"Все субагенты завершились."}
+"@
+$wdSubState2 = Get-TranscriptWatchdogState -TailText $wdSubDoneTail -TruncatedStart $false
+if ($null -eq $wdSubState2.DoneStep -or $wdSubState2.HasPendingBgTasks -or $wdSubState2.DoneStep.step_index -ne 15) {
+    Write-Error "Watchdog не завершил ход после ответа всех субагентов!"
+    exit 1
+}
+
+# Recurring non-daemon Cron остается активным после первого тика до явного manage_task kill; IsDaemon cron не блокирует
+$wdCronTail = @"
+{"step_index":20,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Мониторь"}
+{"step_index":21,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Ставлю крон.","tool_calls":[{"name":"schedule","args":{"CronExpression":"\"*/5 * * * *\"","Prompt":"Check"}}]}
+{"step_index":22,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:02Z","content":"Tool is running as a background task with task id: sess-c/task-22\nTask Description: Cron: */5 * * * *, Prompt: Check"}
+{"step_index":23,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-11T09:05:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T09:05:00Z sender=sess-c/task-22 priority=MESSAGE_PRIORITY_HIGH content=Check\n</SYSTEM_MESSAGE>"}
+{"step_index":24,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:05:03Z","content":"Проверил, крон продолжает работать."}
+"@
+$wdCronState = Get-TranscriptWatchdogState -TailText $wdCronTail -TruncatedStart $false
+if ($null -ne $wdCronState.DoneStep -or -not $wdCronState.HasPendingBgTasks -or ($wdCronState.PendingTaskIds -notcontains "sess-c/task-22")) {
+    Write-Error "Повторяющийся non-daemon Cron должен оставаться активным после срабатывания тика!"
+    exit 1
+}
+
+$wdDaemonCronTail = @"
+{"step_index":30,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:00:00Z","content":"Создай демон-крон"}
+{"step_index":31,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:01Z","content":"Создаю.","tool_calls":[{"name":"schedule","args":{"CronExpression":"\"0 * * * *\"","IsDaemon":true,"Prompt":"Hourly"}}]}
+{"step_index":32,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-11T09:00:02Z","content":"Tool is running as a background task with task id: sess-d/task-32\nTask Description: Cron: 0 * * * *, Prompt: Hourly"}
+{"step_index":33,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T09:00:05Z","content":"Демон настроен."}
+"@
+$wdDaemonState = Get-TranscriptWatchdogState -TailText $wdDaemonCronTail -TruncatedStart $false
+if ($null -eq $wdDaemonState.DoneStep -or $wdDaemonState.HasPendingBgTasks) {
+    Write-Error "IsDaemon=true Cron не должен блокировать завершение основного хода!"
+    exit 1
+}
+
+# Структурная проверка: в ACP-режиме Watchdog не убивает процесс через Stop-ProcessTree + целочисленный Floor для минут
+$guiWatchdogSrc = [System.IO.File]::ReadAllText($guiPs1, [System.Text.Encoding]::UTF8)
+if (-not $guiWatchdogSrc.Contains('$Tab.SyncState.IsAcpSession = $true') -or -not $guiWatchdogSrc.Contains('-not $tabItem.SyncState.IsAcpSession')) {
+    Write-Error "В AntigravityGUI.ps1 Watchdog должен быть защищён флагом IsAcpSession от преждевременного Stop-ProcessTree!"
+    exit 1
+}
+if (-not ($guiWatchdogSrc.Contains('Format-ElapsedText -Seconds $doneSec -Compact') -or $guiWatchdogSrc.Contains('$m = [int][math]::Floor($doneSec / 60)'))) {
+    Write-Error "Строка статуса 'Готов к работе' должна использовать Format-ElapsedText или [math]::Floor(\$doneSec / 60), чтобы минуты совпадали с 'Время ответа'!"
+    exit 1
+}
+Write-Host "[OK] Watchdog (still running / Subagent / Cron / IsDaemon / ACP защита / Floor минут) валиден." -ForegroundColor Green
+
+# 37. Тесты выделения и функции "Ответить" внутри цитат (>), таблиц (| |) и блоков кода (```)
+Write-Host "Тестирование выделения текста, цитирования ('Ответить') и зума в цитатах, таблицах и блоках кода..." -ForegroundColor Yellow
+
+$selRtb = [System.Windows.Controls.RichTextBox]::new()
+$selRtb.Width = 720
+$selRtb.Height = 400
+$selRtb.IsReadOnly = $true
+$selRtb.IsDocumentEnabled = $true
+$selRtb.FontSize = 13.0
+$selRtb.Document = [System.Windows.Documents.FlowDocument]::new()
+
+$selMdSample = @'
+> Что не проверялось: живой [Game.unity](file:///C:/repo/Game.unity) и `Play Mode`.
+> Вторая строка цитаты.
+
+| Файл | Статус | Процент |
+| :--- | :---: | ---: |
+| Core.cs | OK | 100% |
+| [Net.cs](https://example.org/net) | Wait | 50% |
+
+```csharp
+var chunk = new ChunkData();
+Debug.Log("Ready");
+```
+'@
+Append-MarkdownFormatted -Text $selMdSample -Document $selRtb.Document -BaseColor "#D4D4D4" -FontSize 13.0
+$selRtb.Measure([System.Windows.Size]::new(720, 400))
+$selRtb.Arrange([System.Windows.Rect]::new(0, 0, 720, 400))
+$selRtb.UpdateLayout()
+
+$quotePara = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.Paragraph] -and $_.BorderThickness.Left -ge 2 } | Select-Object -First 1
+if (-not $quotePara) {
+    Write-Error "Не найден Paragraph цитаты в документе!"
+    exit 1
+}
+$selRtb.Selection.Select($quotePara.ContentStart, $quotePara.ContentEnd)
+$selectedQuoteText = $selRtb.Selection.Text.Trim()
+if (-not $selectedQuoteText.Contains("Play Mode") -or -not $selectedQuoteText.Contains("Вторая строка цитаты")) {
+    Write-Error "Текст внутри Markdown-цитаты не выделился через RichTextBox.Selection! Получено: '$selectedQuoteText'"
+    exit 1
+}
+
+# Проверка контекстного меню ПКМ по выделению и ссылке внутри цитаты
+$qHl = $quotePara.Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] } | Select-Object -First 1
+$qHlRun = $qHl.Inlines | Select-Object -First 1
+$qCtxMenu = [System.Windows.Controls.ContextMenu]::new()
+$qMenuOk = Update-TxtChatLogContextMenu -RichTextBox $selRtb -ContextMenu $qCtxMenu -OriginalSource $qHlRun
+$qMenuHeaders = @($qCtxMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $qMenuOk -or ($qMenuHeaders -notcontains "📋 Копировать путь") -or ($qMenuHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ внутри цитаты собрано неверно: $($qMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Проверка выделения текста и ссылки внутри нативной FlowDocument Table
+$tblBlock = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.Table] } | Select-Object -First 1
+if (-not $tblBlock -or $tblBlock.Columns.Count -ne 3 -or $tblBlock.RowGroups[0].Rows.Count -ne 3) {
+    Write-Error "Таблица FlowDocument.Table собрана с неверной структурой!"
+    exit 1
+}
+$cell2Para = $tblBlock.RowGroups[0].Rows[2].Cells[0].Blocks | Select-Object -First 1
+$selRtb.Selection.Select($cell2Para.ContentStart, $cell2Para.ContentEnd)
+if (-not $selRtb.Selection.Text.Contains("Net.cs")) {
+    Write-Error "Ячейка таблицы FlowDocument.Table не выделяется через RichTextBox.Selection! Получено: '$($selRtb.Selection.Text)'"
+    exit 1
+}
+$tblLink = $cell2Para.Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] } | Select-Object -First 1
+$tblLinkRun = $tblLink.Inlines | Select-Object -First 1
+$tCtxMenu = [System.Windows.Controls.ContextMenu]::new()
+$tMenuOk = Update-TxtChatLogContextMenu -RichTextBox $selRtb -ContextMenu $tCtxMenu -OriginalSource $tblLinkRun
+$tMenuHeaders = @($tCtxMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $tMenuOk -or ($tMenuHeaders -notcontains "📋 Копировать ссылку") -or ($tMenuHeaders -notcontains "💬 Ответить (цитировать)")) {
+    Write-Error "Меню ПКМ в ячейке таблицы должно предлагать и ссылку, и цитирование: $($tMenuHeaders -join ' | ')"
+    exit 1
+}
+
+# Проверка масштабирования шрифта для цитаты, таблицы и блока кода
+$origQuoteFs = $quotePara.FontSize
+$origCellFs = $cell2Para.FontSize
+Update-FlowDocumentBlocksFontSize -Blocks $selRtb.Document.Blocks -Delta 3.0
+if ($quotePara.FontSize -le $origQuoteFs -or $cell2Para.FontSize -le $origCellFs) {
+    Write-Error "Update-FlowDocumentBlocksFontSize не увеличил шрифт цитаты или таблицы! quote=$($quotePara.FontSize) cell=$($cell2Para.FontSize)"
+    exit 1
+}
+
+# Проверка выделения в блоке кода -> ActiveSelectionSource, меню ПКМ "Ответить" и Set-ActiveQuote
+$codeContainer = $selRtb.Document.Blocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] -and $_.Child -is [System.Windows.Controls.Border] -and $_.Child.Child -is [System.Windows.Controls.DockPanel] } | Select-Object -First 1
+$codeTb = $codeContainer.Child.Child.Children | Where-Object { $_ -is [System.Windows.Controls.TextBox] } | Select-Object -First 1
+if (-not $codeTb) {
+    Write-Error "TextBox внутри блока кода не найден!"
+    exit 1
+}
+$codeTb.Select(0, 26) # "var chunk = new ChunkData("
+if (-not [object]::ReferenceEquals($global:ActiveSelectionSource, $codeTb) -or -not $global:PendingSelectionText.Contains("ChunkData")) {
+    Write-Error "Выделение внутри TextBox блока кода не обновило ActiveSelectionSource/PendingSelectionText! pending='$($global:PendingSelectionText)'"
+    exit 1
+}
+$codeMenuOk = Update-CodeBoxContextMenu -TextBox $codeTb -ContextMenu $codeTb.ContextMenu
+$codeHeaders = @($codeTb.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] } | ForEach-Object { [string]$_.Header })
+if (-not $codeMenuOk -or ($codeHeaders -notcontains "💬 Ответить (цитировать)") -or ($codeHeaders -notcontains "📋 Копировать весь код")) {
+    Write-Error "Меню ПКМ блока кода собрано неверно: $($codeHeaders -join ' | ')"
+    exit 1
+}
+$miQuoteCode = $codeTb.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -eq "💬 Ответить (цитировать)" } | Select-Object -First 1
+$miQuoteCode.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent))
+if (-not $global:ActiveTab.QuotedText -or -not $global:ActiveTab.QuotedText.Contains("ChunkData")) {
+    Write-Error "Клик по '💬 Ответить (цитировать)' в блоке кода не установил QuotedText! quoted='$($global:ActiveTab.QuotedText)'"
+    exit 1
+}
+Clear-ActiveQuote
+if ($global:SelectionTimer) { $global:SelectionTimer.Stop() }
+$global:PendingSelectionText = ""
+$global:ActiveSelectionSource = $null
+Write-Host "[OK] Выделение, цитирование ('Ответить'), меню ПКМ и зум в цитатах, таблицах и блоках кода валидны." -ForegroundColor Green
 
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
