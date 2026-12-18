@@ -12130,10 +12130,13 @@ function Create-TabHeaderUI($tab) {
 
     # Клик левой кнопкой мыши - переключение на вкладку (с проверкой, что клик не по кнопке закрытия)
     # Двойной клик - переименование вкладки / диалога
+    $dragHostWindow = $window
+    $dragHostPanel  = $pnlTabsHeader
+    $dragHostScroll = $scrollTabs
     $headerBorder.Add_PreviewMouseLeftButtonDown({
         param($s, $e)
         $t = if ($s -and $s.Tag) { $s.Tag } else { $targetTab }
-        if ($closeBtn.IsAncestorOf($e.OriginalSource) -or ($e.OriginalSource -eq $closeBtn) -or ($e.OriginalSource -eq $closeTxt)) {
+        if (($e.OriginalSource -is [System.Windows.DependencyObject] -and $closeBtn.IsAncestorOf($e.OriginalSource)) -or ($e.OriginalSource -eq $closeBtn) -or ($e.OriginalSource -eq $closeTxt)) {
             $e.Handled = $true
             if ($t) { Close-Tab -Tab $t }
             return
@@ -12158,6 +12161,95 @@ function Create-TabHeaderUI($tab) {
             if (-not $t.IsTranscriptLoaded -and $t.ConversationId) {
                 Load-TabConversation -Tab $t
             }
+            $startWinPos = if ($dragHostWindow) { $e.GetPosition($dragHostWindow) } else { $e.GetPosition($headerBorder) }
+            $global:TabDragState = [pscustomobject]@{
+                Tab            = $t
+                Header         = $headerBorder
+                StartWindowPos = $startWinPos
+                GrabOffsetX    = $e.GetPosition($headerBorder).X
+                IsDragging     = $false
+                Moved          = $false
+                OrigCursor     = [System.Windows.Input.Cursors]::Hand
+                OrigZIndex     = [System.Windows.Controls.Panel]::GetZIndex($headerBorder)
+            }
+        }
+    }.GetNewClosure())
+
+    $headerBorder.Add_PreviewMouseMove({
+        param($s, $e)
+        $st = $global:TabDragState
+        if (-not $st -or $st.Header -ne $headerBorder) { return }
+        if ($e.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) {
+            Complete-TabDrag
+            return
+        }
+        if (-not $global:TabsList -or $global:TabsList.Count -le 1) { return }
+
+        $curWinPos = if ($dragHostWindow) { $e.GetPosition($dragHostWindow) } else { $e.GetPosition($headerBorder) }
+        $dx = $curWinPos.X - $st.StartWindowPos.X
+        if (-not $st.IsDragging) {
+            $threshold = [math]::Max(6.0, [System.Windows.SystemParameters]::MinimumHorizontalDragDistance)
+            if ([math]::Abs($dx) -lt $threshold) { return }
+            $st.IsDragging = $true
+            [System.Windows.Controls.Panel]::SetZIndex($headerBorder, 100)
+            $headerBorder.Opacity = 0.88
+            $headerBorder.Cursor = [System.Windows.Input.Cursors]::SizeWE
+            $headerBorder.RenderTransform = [System.Windows.Media.TranslateTransform]::new(0.0, 0.0)
+            try { [void]$headerBorder.CaptureMouse() } catch {}
+        }
+
+        if (-not $dragHostPanel) { return }
+
+        # Автопрокрутка панели вкладок при перетаскивании к левому/правому краю
+        if ($dragHostScroll -and $dragHostScroll.ScrollableWidth -gt 0 -and $dragHostScroll.ViewportWidth -gt 0) {
+            $scrollPos = $e.GetPosition($dragHostScroll)
+            $edgeZone = 28.0
+            if ($scrollPos.X -lt $edgeZone -and $dragHostScroll.HorizontalOffset -gt 0) {
+                $dragHostScroll.ScrollToHorizontalOffset([math]::Max(0.0, $dragHostScroll.HorizontalOffset - 16.0))
+            } elseif ($scrollPos.X -gt ($dragHostScroll.ViewportWidth - $edgeZone) -and $dragHostScroll.HorizontalOffset -lt $dragHostScroll.ScrollableWidth) {
+                $dragHostScroll.ScrollToHorizontalOffset([math]::Min($dragHostScroll.ScrollableWidth, $dragHostScroll.HorizontalOffset + 16.0))
+            }
+        }
+
+        $slotsInfo = Get-TabHeaderLayoutSlots
+        if (-not $slotsInfo -or $slotsInfo.Slots.Count -le 1) { return }
+        $curIdx = $global:TabsList.IndexOf($st.Tab)
+        if ($curIdx -lt 0) { return }
+
+        $draggedWidth = $slotsInfo.Slots[$curIdx].Width
+        $cursorX = $e.GetPosition($dragHostPanel).X
+        $maxLeft = [math]::Max(0.0, $slotsInfo.TotalWidth - $draggedWidth)
+        $desiredLeft = [math]::Max(0.0, [math]::Min($maxLeft, ($cursorX - $st.GrabOffsetX)))
+
+        $targetIdx = Resolve-TabDragTargetIndex -Slots $slotsInfo.Slots -CurrentIndex $curIdx -DraggedLeft $desiredLeft -DraggedWidth $draggedWidth
+        if ($targetIdx -ne $curIdx) {
+            if (Move-Tab -Tab $st.Tab -ToIndex $targetIdx -SkipSave) {
+                $st.Moved = $true
+                try { $dragHostPanel.UpdateLayout() } catch {}
+                $slotsInfo = Get-TabHeaderLayoutSlots
+                $curIdx = $targetIdx
+            }
+        }
+
+        $curSlotLeft = if ($curIdx -ge 0 -and $curIdx -lt $slotsInfo.Slots.Count) { $slotsInfo.Slots[$curIdx].Left } else { 0.0 }
+        if ($headerBorder.RenderTransform -is [System.Windows.Media.TranslateTransform]) {
+            $headerBorder.RenderTransform.X = $desiredLeft - $curSlotLeft
+        }
+        $e.Handled = $true
+    }.GetNewClosure())
+
+    $headerBorder.Add_PreviewMouseLeftButtonUp({
+        param($s, $e)
+        if ($global:TabDragState -and $global:TabDragState.Header -eq $headerBorder) {
+            $wasDragging = [bool]$global:TabDragState.IsDragging
+            Complete-TabDrag
+            if ($wasDragging) { $e.Handled = $true }
+        }
+    }.GetNewClosure())
+
+    $headerBorder.Add_LostMouseCapture({
+        if ($global:TabDragState -and $global:TabDragState.Header -eq $headerBorder) {
+            Complete-TabDrag
         }
     }.GetNewClosure())
 
@@ -12367,8 +12459,178 @@ function global:Stop-ProcessTree([int]$processId) {
     } catch {}
 }
 
+$global:TabDragState = $null
+
+function Get-TabHeaderLayoutSlots {
+    $slots = [System.Collections.Generic.List[object]]::new()
+    $runningX = 0.0
+    $lastRight = 0.0
+    if ($global:TabsList) {
+        for ($i = 0; $i -lt $global:TabsList.Count; $i++) {
+            $t = $global:TabsList[$i]
+            $hb = $t.HeaderBorder
+            if (-not $hb) { continue }
+            $w = [double]$hb.ActualWidth
+            if ($w -le 0.0 -and $hb.DesiredSize.Width -gt 0.0) {
+                $w = [double]$hb.DesiredSize.Width
+            }
+            $m = $hb.Margin
+            $left = $runningX + [double]$m.Left
+            $right = $left + $w
+            $slots.Add([pscustomobject]@{
+                Tab   = $t
+                Index = $i
+                Left  = $left
+                Right = $right
+                Width = $w
+            })
+            $runningX = $right + [double]$m.Right
+            $lastRight = $right
+        }
+    }
+    return [pscustomobject]@{
+        Slots      = $slots
+        TotalWidth = $lastRight
+    }
+}
+
+function Resolve-TabDragTargetIndex {
+    <#
+    .SYNOPSIS
+        Вычисляет целевой индекс перетаскиваемой вкладки по порогам середин соседних вкладок (без осцилляции при разной ширине).
+    #>
+    param(
+        [Parameter(Mandatory=$true)]$Slots,
+        [int]$CurrentIndex,
+        [double]$DraggedLeft,
+        [double]$DraggedWidth
+    )
+    if (-not $Slots -or $Slots.Count -le 1 -or $CurrentIndex -lt 0 -or $CurrentIndex -ge $Slots.Count) {
+        return $CurrentIndex
+    }
+
+    $order = [System.Collections.Generic.List[object]]::new()
+    foreach ($s in $Slots) {
+        [void]$order.Add([pscustomobject]@{
+            Left  = [double]$s.Left
+            Right = [double]$s.Right
+            Width = [double]$s.Width
+        })
+    }
+
+    $idx = $CurrentIndex
+    $draggedRight = $DraggedLeft + $DraggedWidth
+    $maxIter = $order.Count
+    for ($step = 0; $step -lt $maxIter; $step++) {
+        if ($idx -gt 0) {
+            $leftSlot = $order[$idx - 1]
+            $leftMid = $leftSlot.Left + ($leftSlot.Width * 0.5)
+            if ($DraggedLeft -lt $leftMid) {
+                $curItem = $order[$idx]
+                $order[$idx] = $leftSlot
+                $order[$idx - 1] = $curItem
+                $gap = $curItem.Left - $leftSlot.Right
+                $curItem.Left = $leftSlot.Left
+                $curItem.Right = $curItem.Left + $curItem.Width
+                $leftSlot.Left = $curItem.Right + $gap
+                $leftSlot.Right = $leftSlot.Left + $leftSlot.Width
+                $idx--
+                continue
+            }
+        }
+        if ($idx -lt ($order.Count - 1)) {
+            $rightSlot = $order[$idx + 1]
+            $rightMid = $rightSlot.Left + ($rightSlot.Width * 0.5)
+            if ($draggedRight -gt $rightMid) {
+                $curItem = $order[$idx]
+                $order[$idx] = $rightSlot
+                $order[$idx + 1] = $curItem
+                $gap = $rightSlot.Left - $curItem.Right
+                $rightSlot.Left = $curItem.Left
+                $rightSlot.Right = $rightSlot.Left + $rightSlot.Width
+                $curItem.Left = $rightSlot.Right + $gap
+                $curItem.Right = $curItem.Left + $curItem.Width
+                $idx++
+                continue
+            }
+        }
+        break
+    }
+    return $idx
+}
+
+function Move-Tab {
+    <#
+    .SYNOPSIS
+        Перемещает вкладку в новый индекс в TabsList и в визуальной панели PnlTabsHeader (удерживая BtnNewTab в конце).
+    #>
+    param(
+        [Parameter(Mandatory=$true)]$Tab,
+        [Parameter(Mandatory=$true)][int]$ToIndex,
+        [switch]$SkipSave
+    )
+    if (-not $global:TabsList -or $global:TabsList.Count -le 1) { return $false }
+    $oldIdx = $global:TabsList.IndexOf($Tab)
+    if ($oldIdx -lt 0) { return $false }
+    $targetIdx = [math]::Max(0, [math]::Min($ToIndex, $global:TabsList.Count - 1))
+    if ($oldIdx -eq $targetIdx) { return $false }
+
+    $global:TabsList.RemoveAt($oldIdx)
+    $global:TabsList.Insert($targetIdx, $Tab)
+
+    if ($pnlTabsHeader -and $Tab.HeaderBorder) {
+        $hb = $Tab.HeaderBorder
+        if ($pnlTabsHeader.Children.Contains($hb)) {
+            $pnlTabsHeader.Children.Remove($hb)
+        }
+        $maxTabInsert = if ($btnNewTab -and $pnlTabsHeader.Children.Contains($btnNewTab)) {
+            $pnlTabsHeader.Children.IndexOf($btnNewTab)
+        } else {
+            $pnlTabsHeader.Children.Count
+        }
+        $uiIdx = [math]::Max(0, [math]::Min($targetIdx, $maxTabInsert))
+        $pnlTabsHeader.Children.Insert($uiIdx, $hb)
+    }
+
+    Update-TabHeadersVisual
+    if (-not $SkipSave) {
+        Save-LauncherConfig
+    }
+    return $true
+}
+
+function Complete-TabDrag {
+    param([switch]$SkipSave)
+    $st = $global:TabDragState
+    if (-not $st) { return }
+    $global:TabDragState = $null
+
+    $hb = $st.Header
+    $wasDragging = [bool]$st.IsDragging
+    $wasMoved = [bool]$st.Moved
+    if ($hb) {
+        try {
+            if ($hb.IsMouseCaptured) { $hb.ReleaseMouseCapture() }
+        } catch {}
+        $hb.RenderTransform = $null
+        $hb.Opacity = 1.0
+        $hb.Cursor = if ($st.OrigCursor) { $st.OrigCursor } else { [System.Windows.Input.Cursors]::Hand }
+        [System.Windows.Controls.Panel]::SetZIndex($hb, [int]$st.OrigZIndex)
+        if ($wasDragging -and $wasMoved) {
+            try { $hb.BringIntoView() } catch {}
+        }
+    }
+    if ($wasMoved -and -not $SkipSave) {
+        Save-LauncherConfig
+    }
+}
+
 function global:Close-Tab {
     param([Parameter(Mandatory=$true)]$Tab)
+
+    if ($global:TabDragState -and $global:TabDragState.Tab -eq $Tab) {
+        Complete-TabDrag -SkipSave
+    }
     
     # Р‘РµР·РѕРїР°СЃРЅРѕРµ РѕСЃРІРѕР±РѕР¶РґРµРЅРёРµ СЂРµСЃСѓСЂСЃРѕРІ С„РѕРЅРѕРІРѕР№ Р·Р°РіСЂСѓР·РєРё
     if ($Tab.LoadingJob) {
@@ -14874,6 +15136,11 @@ if ($txtPromptInput) {
     $txtPromptInput.Add_PreviewDragOver($script:HandleDragOverAction)
     $txtPromptInput.Add_PreviewDrop($script:HandleFileDropAction)
 }
+$window.Add_PreviewMouseLeftButtonUp({
+    if ($global:TabDragState) {
+        Complete-TabDrag
+    }
+})
 $txtZoom.Add_MouseDown({
     param($sender, $e)
     if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Left) {

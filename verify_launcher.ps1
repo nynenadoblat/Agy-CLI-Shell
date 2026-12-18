@@ -3332,6 +3332,147 @@ $global:PendingSelectionText = ""
 $global:ActiveSelectionSource = $null
 Write-Host "[OK] Выделение, цитирование ('Ответить'), меню ПКМ и зум в цитатах, таблицах и блоках кода валидны." -ForegroundColor Green
 
+# 38. Тесты перетаскивания (Drag & Drop) и перестановки вкладок (Move-Tab, Resolve-TabDragTargetIndex, Get-TabHeaderLayoutSlots, Complete-TabDrag)
+Write-Host "Тестирование перетаскивания (Drag & Drop) и перестановки вкладок разговоров..." -ForegroundColor Yellow
+
+$dragOrigActive = $global:ActiveTab
+if ($pnlTabsHeader -and $btnNewTab -and -not $pnlTabsHeader.Children.Contains($btnNewTab)) {
+    [void]$pnlTabsHeader.Children.Add($btnNewTab)
+}
+$dragT1 = Add-NewTab -Title "Drag A" -SkipSave
+$dragT2 = Add-NewTab -Title "Drag B" -SkipSave
+$dragT3 = Add-NewTab -Title "Drag C" -Select -SkipSave
+try {
+    $idxC0 = $global:TabsList.IndexOf($dragT3)
+    $movedOk = Move-Tab -Tab $dragT3 -ToIndex 0
+    if (-not $movedOk) {
+        Write-Error "Move-Tab вернул false при переносе вкладки Drag C в начало!"
+        exit 1
+    }
+    $idxA = $global:TabsList.IndexOf($dragT1)
+    $idxB = $global:TabsList.IndexOf($dragT2)
+    if ($global:TabsList[0] -ne $dragT3 -or $idxA -le 0 -or $idxB -ne ($idxA + 1)) {
+        $titlesNow = ($global:TabsList | ForEach-Object { $_.Title }) -join " | "
+        Write-Error "Неверный порядок TabsList после Move-Tab: $titlesNow"
+        exit 1
+    }
+    if ((Move-Tab -Tab $dragT3 -ToIndex 0)) {
+        Write-Error "Move-Tab должен возвращать false при попытке переместить вкладку на её текущий индекс!"
+        exit 1
+    }
+
+    # Проверка визуального порядка в PnlTabsHeader и сохранения BtnNewTab строго в конце
+    $uiOrderOk = (
+        $pnlTabsHeader.Children.IndexOf($dragT3.HeaderBorder) -eq 0 -and
+        $pnlTabsHeader.Children.IndexOf($dragT1.HeaderBorder) -lt $pnlTabsHeader.Children.IndexOf($dragT2.HeaderBorder) -and
+        $pnlTabsHeader.Children.IndexOf($btnNewTab) -eq ($pnlTabsHeader.Children.Count - 1)
+    )
+    if (-not $uiOrderOk) {
+        Write-Error "Визуальный порядок вкладок в PnlTabsHeader или позиция BtnNewTab нарушены после Move-Tab!"
+        exit 1
+    }
+
+    # Проверка сохранения нового порядка в конфиг и работы Next-Tab/Prev-Tab по новому порядку
+    $cfgAfterMove = Load-LauncherConfig
+    $savedMoveTitles = @($cfgAfterMove.tabs | ForEach-Object { $_.title })
+    $cPosInCfg = [array]::IndexOf($savedMoveTitles, "Drag C")
+    $aPosInCfg = [array]::IndexOf($savedMoveTitles, "Drag A")
+    $bPosInCfg = [array]::IndexOf($savedMoveTitles, "Drag B")
+    if ($cPosInCfg -ne 0 -or $aPosInCfg -le 0 -or $bPosInCfg -ne ($aPosInCfg + 1) -or [int]$cfgAfterMove.activeTabIndex -ne 0) {
+        Write-Error "Новый порядок вкладок или activeTabIndex некорректно сохранены в launcher_config.json! titles=$($savedMoveTitles -join ', '), active=$($cfgAfterMove.activeTabIndex)"
+        exit 1
+    }
+
+    Switch-ToTab -Tab $dragT3 -SkipSave
+    $expectedNextTab = $global:TabsList[1]
+    Next-Tab
+    if ($global:ActiveTab -ne $expectedNextTab) {
+        Write-Error "Next-Tab после Move-Tab перешёл не на '$($expectedNextTab.Title)', а на '$($global:ActiveTab.Title)'!"
+        exit 1
+    }
+    Prev-Tab
+    if ($global:ActiveTab -ne $dragT3) {
+        Write-Error "Prev-Tab не вернулся на Drag C!"
+        exit 1
+    }
+
+    # Проверка граничных индексов в Move-Tab
+    [void](Move-Tab -Tab $dragT3 -ToIndex 999 -SkipSave)
+    if ($global:TabsList[$global:TabsList.Count - 1] -ne $dragT3) {
+        Write-Error "Move-Tab с ToIndex=999 должен ограничивать индекс концом списка!"
+        exit 1
+    }
+    [void](Move-Tab -Tab $dragT3 -ToIndex -5 -SkipSave)
+    if ($global:TabsList[0] -ne $dragT3) {
+        Write-Error "Move-Tab с ToIndex=-5 должен ограничивать индекс началом списка!"
+        exit 1
+    }
+
+    # Проверка математики Resolve-TabDragTargetIndex (асимметричная ширина вкладок, без осцилляции и мульти-прыжок)
+    $asymSlots = @(
+        [pscustomobject]@{ Left = 0.0;   Right = 80.0;  Width = 80.0 },
+        [pscustomobject]@{ Left = 84.0;  Right = 284.0; Width = 200.0 },
+        [pscustomobject]@{ Left = 288.0; Right = 378.0; Width = 90.0 }
+    )
+    $jumpRight = Resolve-TabDragTargetIndex -Slots $asymSlots -CurrentIndex 0 -DraggedLeft 145.0 -DraggedWidth 80.0
+    if ($jumpRight -ne 1) {
+        Write-Error "Узкая вкладка (80px) при DraggedRight=225 > mid(184) должна перейти на индекс 1, получено: $jumpRight"
+        exit 1
+    }
+    $swappedAsymSlots = @(
+        [pscustomobject]@{ Left = 0.0;   Right = 200.0; Width = 200.0 },
+        [pscustomobject]@{ Left = 204.0; Right = 284.0; Width = 80.0 },
+        [pscustomobject]@{ Left = 288.0; Right = 378.0; Width = 90.0 }
+    )
+    $noOsc = Resolve-TabDragTargetIndex -Slots $swappedAsymSlots -CurrentIndex 1 -DraggedLeft 145.0 -DraggedWidth 80.0
+    if ($noOsc -ne 1) {
+        Write-Error "После перестановки асимметричных вкладок возникла осцилляция! Ожидался индекс 1, получено: $noOsc"
+        exit 1
+    }
+    $fastLeft = Resolve-TabDragTargetIndex -Slots $asymSlots -CurrentIndex 2 -DraggedLeft 10.0 -DraggedWidth 90.0
+    if ($fastLeft -ne 0) {
+        Write-Error "Быстрое перетаскивание крайней вкладки влево до x=10 должно перемещать её на индекс 0, получено: $fastLeft"
+        exit 1
+    }
+
+    # Проверка WPF layout (Get-TabHeaderLayoutSlots) и жизненного цикла перетаскивания (MouseDown -> Complete-TabDrag -> Close-Tab)
+    $pnlTabsHeader.Measure([System.Windows.Size]::new(1600, 40))
+    $pnlTabsHeader.Arrange([System.Windows.Rect]::new(0, 0, 1600, 40))
+    $layoutSlots = Get-TabHeaderLayoutSlots
+    if ($layoutSlots.Slots.Count -ne $global:TabsList.Count -or $layoutSlots.TotalWidth -le 0 -or $layoutSlots.Slots[1].Left -le $layoutSlots.Slots[0].Right) {
+        Write-Error "Get-TabHeaderLayoutSlots вернул некорректные координаты вкладок! count=$($layoutSlots.Slots.Count), total=$($layoutSlots.TotalWidth)"
+        exit 1
+    }
+
+    $downEvt = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+    $downEvt.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+    $dragT1.HeaderBorder.RaiseEvent($downEvt)
+    if (-not $global:TabDragState -or $global:TabDragState.Tab -ne $dragT1 -or $global:TabDragState.IsDragging) {
+        Write-Error "PreviewMouseLeftButtonDown должен инициализировать TabDragState без преждевременного IsDragging!"
+        exit 1
+    }
+    $global:TabDragState.IsDragging = $true
+    $global:TabDragState.Moved = $true
+    $dragT1.HeaderBorder.Opacity = 0.88
+    $dragT1.HeaderBorder.RenderTransform = [System.Windows.Media.TranslateTransform]::new(24.0, 0.0)
+    [System.Windows.Controls.Panel]::SetZIndex($dragT1.HeaderBorder, 100)
+    Complete-TabDrag
+    if ($null -ne $global:TabDragState -or $null -ne $dragT1.HeaderBorder.RenderTransform -or $dragT1.HeaderBorder.Opacity -ne 1.0 -or ([System.Windows.Controls.Panel]::GetZIndex($dragT1.HeaderBorder)) -ne 0) {
+        Write-Error "Complete-TabDrag не сбросил состояние перетаскивания, Opacity, ZIndex или RenderTransform!"
+        exit 1
+    }
+} finally {
+    if ($global:TabDragState) { Complete-TabDrag -SkipSave }
+    foreach ($dt in @($dragT3, $dragT2, $dragT1)) {
+        if ($dt -and $global:TabsList.Contains($dt)) { Close-Tab -Tab $dt }
+    }
+    if ($dragOrigActive -and $global:TabsList.Contains($dragOrigActive)) {
+        Switch-ToTab -Tab $dragOrigActive -SkipSave
+    }
+    Save-LauncherConfig
+}
+Write-Host "[OK] Перетаскивание вкладок (Drag & Drop, Move-Tab, сохранение порядка, защита от осцилляции и сброс состояния) валидны." -ForegroundColor Green
+
 Write-Host "=== Все тесты AntigravityLauncher успешно пройдены! (ExitCode 0) ===" -ForegroundColor Green
 exit 0
 } finally {
